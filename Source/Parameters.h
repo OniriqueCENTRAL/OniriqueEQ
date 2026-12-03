@@ -28,16 +28,32 @@ namespace ids
     inline constexpr const char* peqFollow[8] { "peq1Follow", "peq2Follow", "peq3Follow", "peq4Follow", "peq5Follow", "peq6Follow", "peq7Follow", "peq8Follow" };
 }
 
-/** FOLLOW : OFF, la moitié de la fondamentale (une coupe juste sous la voix), la fondamentale, puis ses harmoniques. */
+/** FOLLOW : un simple multiple de la note chantée. x1 : la note elle-même (la fondamentale), x2 : une octave au-dessus,
+    x3 : l'octave et la quinte… jusqu'à x8 ; x0.5 : une octave en dessous (une coupe qui reste juste sous la voix). */
 inline const juce::StringArray& followNames()
 {
-    static const juce::StringArray n { "Off", "F0 / 2", "F0", "H2", "H3", "H4", "H5", "H6", "H8" };
+    static const juce::StringArray n { "Off", "x0.5", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8" };
     return n;
 }
 inline float followMultiplier (int index) noexcept
 {
-    static const float m[9] { 0.0f, 0.5f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f };
-    return m[juce::jlimit (0, 8, index)];
+    static const float m[10] { 0.0f, 0.5f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f };
+    return m[juce::jlimit (0, 9, index)];
+}
+/** Ce qu'on lit sur le bouton : OFF, ×½, ×1, ×2… */
+inline juce::String followLabel (int index)
+{
+    if (index <= 0) return "OFF";
+    if (index == 1) return juce::String::fromUTF8 ("×½");
+    return juce::String::fromUTF8 ("×") + juce::String (juce::roundToInt (followMultiplier (index)));
+}
+/** Ce que donne chaque multiple, dans le menu. */
+inline juce::String followHint (int index)
+{
+    static const char* h[10] { "Off (stay on FREQ)", "one octave below the voice", "the sung note (fundamental)", "one octave up",
+                               "octave + fifth", "two octaves up", "two octaves + major third", "two octaves + fifth",
+                               "two octaves + minor seventh", "three octaves up" };
+    return index <= 0 ? juce::String (h[0]) : followLabel (index) + juce::String::fromUTF8 ("   ·   ") + h[juce::jlimit (0, 9, index)];
 }
 
 inline const juce::StringArray& phaseModeNames()

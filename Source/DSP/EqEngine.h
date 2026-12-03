@@ -17,11 +17,12 @@ namespace onirique
     Le mode change la latence : il est choisi dans prepare() (l'hôte arrête l'audio le temps du changement), puis le
     son revient en fondu (20 ms). Tout le reste se règle en temps réel, sans clic.
 
-    FOLLOW (par bande) : la bande se place sur la fondamentale de la voix (ou F0 / 2, ou une harmonique) et la suit,
+    FOLLOW (par bande) : la bande se place sur la note chantée × 1, 2, 3… 8 (ou × ½) et la suit,
     note après note (PitchTracker, sur l'entrée : en NATURAL / LINEAR PHASE, la latence du FIR sert d'anticipation).
-    Son GAIN et son RANGE ne s'appliquent que quand la voix chante une note (souffles, consonnes, silences : la bande
-    s'efface en douceur, sa fréquence reste sur la dernière note). En SIDECHAIN EXT, elle suit la voix de l'entrée
-    sidechain (creuser la fondamentale de la voix dans la prod, pendant qu'elle chante). Ces bandes restent en IIR.
+    Son GAIN s'applique tout le temps, comme une bande fixe (quand la voix se tait, la bande reste sur la dernière
+    note) ; pour qu'elle n'agisse que quand cette note ressort, on active son mode DYN (THR / RANGE), qui écoute la zone
+    de la bande là où elle est. En SIDECHAIN EXT, elle suit la voix de l'entrée sidechain (creuser la fondamentale de la
+    voix dans la prod). Ces bandes restent en IIR.
 */
 class EqEngine
 {
@@ -197,10 +198,8 @@ private:
             if (b.on && b.follow > 0)
             {
                 const bool useSc = b.scExt && sc != nullptr && scCh > 0;
-                const float hz = useSc ? now.hzSc : now.hzIn, v = useSc ? now.vSc : now.vIn;
+                const float hz = useSc ? now.hzSc : now.hzIn;
                 if (hz > 0.0f) b.freq = juce::jlimit (20.0f, 20000.0f, hz * followMultiplierOf (b.follow));   // avant la 1re note : FREQ
-                b.gainDb *= v;
-                b.rangeDb *= v;
             }
             liveFreq[(size_t) i].store (b.freq, std::memory_order_relaxed);
         }
@@ -209,8 +208,8 @@ private:
 
     static float followMultiplierOf (int index) noexcept
     {
-        static const float m[9] { 0.0f, 0.5f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f };
-        return m[juce::jlimit (0, 8, index)];
+        static const float m[10] { 0.0f, 0.5f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f };
+        return m[juce::jlimit (0, 9, index)];
     }
 
     // écoute (casque) : la zone de la bande tenue, prise sur le signal d'entrée

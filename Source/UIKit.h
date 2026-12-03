@@ -240,8 +240,8 @@ private:
     float pos = 0.0f;   // la pastille braise glisse de INT (0) à EXT (1)
 };
 
-// FOLLOW d'une bande : gélule « FOLLOW | OFF · F0 / 2 · F0 · H2 … H8 ». La bande suit la note chantée (ou une de ses
-// harmoniques) au lieu de rester sur FREQ ; à droite, la note entendue en ce moment. Clic : le menu des choix.
+// FOLLOW d'une bande : gélule « FOLLOW | OFF · ×½ · ×1 · ×2 … ×8 ». La bande suit la note chantée multipliée par ce
+// chiffre au lieu de rester sur FREQ ; à droite, la note entendue en ce moment. Clic : le menu ; molette : chiffre suivant.
 class FollowSwitch : public juce::Component, public juce::SettableTooltipClient, public Animated
 {
 public:
@@ -250,6 +250,7 @@ public:
     void paint (juce::Graphics&) override;
     void tick() override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void mouseEnter (const juce::MouseEvent&) override { hover = true; repaint(); }
     void mouseExit (const juce::MouseEvent&) override { hover = false; repaint(); }
     static juce::String noteName (float hz);

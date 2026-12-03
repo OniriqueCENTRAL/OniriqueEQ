@@ -1170,7 +1170,7 @@ void SpectrumAnalyzer::showBandMenu (juce::Component& target, juce::AudioProcess
     {
         juce::PopupMenu fm;
         const int follow = juce::roundToInt (apvts.getRawParameterValue (ids::peqFollow[b])->load());
-        for (int k = 0; k < followNames().size(); ++k) fm.addItem (200 + k, k == 0 ? juce::String ("Off (stay on FREQ)") : followNames()[k], true, k == follow);
+        for (int k = 0; k < followNames().size(); ++k) fm.addItem (200 + k, followHint (k), true, k == follow);
         menu.addSubMenu ("Follow the voice", fm);
     }
     menu.addSeparator();
@@ -1198,7 +1198,7 @@ void SpectrumAnalyzer::showBandMenu (juce::Component& target, juce::AudioProcess
                                 if (nowDyn && std::abs (get (ids::peqRange[b])) < 0.5f) set (ids::peqRange[b], -4.0f);
                                 set (ids::peqOn[b], 1.0f);
                             }
-                            else if (r >= 200 && r < 209) { set (ids::peqFollow[b], (float) (r - 200)); set (ids::peqOn[b], 1.0f); }
+                            else if (r >= 200 && r < 210) { set (ids::peqFollow[b], (float) (r - 200)); set (ids::peqOn[b], 1.0f); }
                             else if (r == 100) set (ids::peqOn[b], get (ids::peqOn[b]) > 0.5f ? 0.0f : 1.0f);
                             else if (r == 101)
                                 for (auto* id : { ids::peqType[b], ids::peqFreq[b], ids::peqGain[b], ids::peqQ[b], ids::peqSlope[b],
@@ -1220,7 +1220,7 @@ void PeqBandChip::tick()
     if (ParametricEQ::canBeDynamic (type) && apvts.getRawParameterValue (ids::peqDyn[band])->load() > 0.5f)
         t << (apvts.getRawParameterValue (ids::peqSc[band])->load() > 0.5f ? " DYN SC" : " DYN");   // SC : réagit au sidechain
     if (const int f = juce::roundToInt (apvts.getRawParameterValue (ids::peqFollow[band])->load()); f > 0)
-        t << " " << onirique::followNames()[f].toUpperCase().removeCharacters (" ");                 // FOLLOW : F0, H2…
+        t << " FOLLOW " << onirique::followLabel (f);                                               // FOLLOW ×1, ×2…
     bool changed = t != shownType;
     shownType = t;
     changed |= ui::approach (lit, on ? 1.0f : 0.0f, 0.2f);
@@ -1979,9 +1979,10 @@ BandPanel::BandPanel (juce::AudioProcessorValueTreeState& s) : apvts (s)
                           "(choose the source in your DAW). SC lights up when a sidechain signal arrives.");
         x.sc->isLive = [this] { return sidechainLive && sidechainLive(); };
         x.follow = std::make_unique<FollowSwitch> (apvts, ids::peqFollow[b]);
-        x.follow->setTooltip (n + " FOLLOW: the band follows the sung note instead of staying on FREQ. F0 = the fundamental, F0 / 2 = an "
-                              "octave below (a low cut that stays under the voice), H2...H8 = its harmonics. The gain only applies while "
-                              "the voice sings a note. With SC on EXT, it follows the voice coming into the sidechain.");
+        x.follow->setTooltip (n + " FOLLOW: the band follows the sung note instead of staying on FREQ. x1 = the note itself, x2 = one "
+                              "octave up, x3, x4... up to x8; x0.5 = one octave below (a low cut that stays under the voice). Click to "
+                              "choose, or use the mouse wheel. The gain is always applied, like a fixed band; switch DYN on to have it act "
+                              "only when that note pokes out (THR / RANGE). With SC on EXT, it follows the voice coming into the sidechain.");
         x.follow->voiceHz = [this, b] { return voiceHz ? voiceHz (apvts.getRawParameterValue (ids::peqSc[b])->load() > 0.5f) : 0.0f; };
         for (juce::Component* c : std::initializer_list<juce::Component*> { x.freq.get(), x.gain.get(), x.q.get(), x.thr.get(), x.range.get(), x.sc.get(), x.follow.get(), &x.power, &x.dyn })
             addChildComponent (c);
@@ -2663,7 +2664,7 @@ void ScSwitch::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-// FOLLOW d'une bande : OFF, F0 / 2, F0, H2 … H8
+// FOLLOW d'une bande : OFF, ×½, ×1, ×2 … ×8
 FollowSwitch::FollowSwitch (juce::AudioProcessorValueTreeState& s, const juce::String& paramId)
 {
     param = s.getParameter (paramId);
@@ -2695,11 +2696,18 @@ void FollowSwitch::mouseDown (const juce::MouseEvent&)
     juce::PopupMenu m;
     m.setLookAndFeel (&getLookAndFeel());
     for (int k = 0; k < onirique::followNames().size(); ++k)
-        m.addItem (k + 1, k == 0 ? juce::String ("Off (stay on FREQ)") : onirique::followNames()[k], true, k == choice);
+        m.addItem (k + 1, onirique::followHint (k), true, k == choice);
     juce::Component::SafePointer<FollowSwitch> self (this);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this)
                          .withParentComponent (findParentComponentOfClass<juce::AudioProcessorEditor>()),
                      [self] (int r) { if (self != nullptr && r > 0 && self->attachment != nullptr) self->attachment->setValueAsCompleteGesture ((float) (r - 1)); });
+}
+
+void FollowSwitch::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
+{
+    if (attachment == nullptr || std::abs (w.deltaY) < 1.0e-4f) return;
+    const int next = juce::jlimit (0, onirique::followNames().size() - 1, choice + (w.deltaY > 0.0f ? 1 : -1));
+    if (next != choice) attachment->setValueAsCompleteGesture ((float) next);
 }
 
 void FollowSwitch::paint (juce::Graphics& g)
@@ -2728,7 +2736,7 @@ void FollowSwitch::paint (juce::Graphics& g)
     g.setColour (ui::haze.interpolatedWith (ui::bone, lit));
     g.setFont (ui::fitFont (ui::Face::mono, r.getHeight() * 0.42f, label.getWidth(), "FOLLOW", true, 0.12f));
     g.drawText ("FOLLOW", label, juce::Justification::centredLeft, false);
-    const juce::String what = choice == 0 ? juce::String ("OFF") : onirique::followNames()[choice].toUpperCase().removeCharacters (" ");
+    const juce::String what = onirique::followLabel (choice);
     const auto noteR = shownNote.isNotEmpty() ? t.removeFromRight (t.getWidth() * 0.42f) : juce::Rectangle<float>();
     g.setColour (choice > 0 ? juce::Colours::white : ui::haze);
     g.setFont (ui::fitFont (ui::Face::mono, r.getHeight() * 0.46f, t.getWidth(), what, true, 0.1f));

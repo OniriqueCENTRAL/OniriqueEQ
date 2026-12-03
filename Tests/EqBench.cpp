@@ -185,16 +185,27 @@ int main()
         check (h3 < -9.0 && std::abs (h1) < 1.0, juce::String::fromUTF8 ("FOLLOW H3 : la 3e harmonique baisse (") + juce::String (h3, 1) + " dB), la fondamentale non ("
                                                   + juce::String (h1, 1) + " dB)");
     }
-    // ---- 6) un souffle : une bande FOLLOW à +12 dB ne touche à rien
+    // ---- 6) sans DYN : le gain toujours appliqué (la voix se tait : la bande reste sur la dernière note)
     {
+        auto x = voice ([] (int) { return 220.0; }, (int) (0.6 * fs), fs);
         juce::Random r (3);
-        std::vector<float> noise ((size_t) fs);
-        for (auto& v : noise) v = 0.1f * (r.nextFloat() * 2.0f - 1.0f);
-        const auto y = render (noise, followBand (2, 12.0f, 2.0f), 0, fs);
-        double ex = 0.0, ey = 0.0;
-        for (size_t i = (size_t) (0.2 * fs); i < noise.size(); ++i) { ex += (double) noise[i] * noise[i]; ey += (double) y[i] * y[i]; }
-        const double d = 10.0 * std::log10 (ey / ex);
-        check (std::abs (d) < 0.3, juce::String::fromUTF8 ("sur un souffle, la bande FOLLOW s'efface (") + juce::String (d, 2) + " dB)");
+        for (int i = 0; i < (int) (0.6 * fs); ++i) x.push_back (0.05f * (r.nextFloat() * 2.0f - 1.0f));   // puis un souffle
+        const auto y = render (x, followBand (2, -12.0f, 4.0f), 0, fs);
+        const int start = (int) (0.75 * fs), len = (int) (0.4 * fs);
+        const double d = 20.0 * std::log10 (component (y, start, len, 220.0, fs) / component (x, start, len, 220.0, fs));
+        check (d < -9.0, juce::String::fromUTF8 ("sans DYN : la bande agit tout le temps, sur la dernière note après la voix (") + juce::String (d, 1) + " dB)");
+    }
+    // ---- 6 bis) avec DYN : la note n'est creusée que quand elle dépasse le seuil
+    {
+        auto p = followBand (2, 0.0f, 4.0f);
+        p.bands[0].dyn = true; p.bands[0].thrDb = -30.0f; p.bands[0].rangeDb = -12.0f;
+        auto loud = voice ([] (int) { return 220.0; }, (int) fs, fs, 0.25f), quiet = voice ([] (int) { return 220.0; }, (int) fs, fs, 0.004f);
+        const int start = (int) (0.4 * fs), len = (int) (0.5 * fs);
+        const auto yl = render (loud, p, 0, fs), yq = render (quiet, p, 0, fs);
+        const double dl = 20.0 * std::log10 (component (yl, start, len, 220.0, fs) / component (loud, start, len, 220.0, fs));
+        const double dq = 20.0 * std::log10 (component (yq, start, len, 220.0, fs) / component (quiet, start, len, 220.0, fs));
+        std::printf ("   DYN + FOLLOW x1 (seuil -30 dB, RANGE -12 dB) : voix forte %.1f dB, voix douce %.1f dB\n", dl, dq);
+        check (dl < -6.0 && std::abs (dq) < 1.0, juce::String::fromUTF8 ("avec DYN : la note suivie n'est creusée que quand elle dépasse le seuil"));
     }
     // ---- 7) le coût : une bande FOLLOW, stéréo, blocs de 256 à 48 kHz
     {
