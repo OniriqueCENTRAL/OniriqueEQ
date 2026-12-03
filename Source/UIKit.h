@@ -400,6 +400,7 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    bool keyPressed (const juce::KeyPress&) override;   // Suppr / Retour arrière : retire les bandes choisies ; Échap : plus de sélection
 
     // menu de bande : type, pente (coupe-bas / coupe-haut), mode dynamique, allumer / couper, remise à zéro
     // le menu s'ouvre à l'endroit du clic (screenPos), plus jamais au bord de l'analyseur
@@ -415,6 +416,7 @@ private:
     int multiCount() const noexcept { int n = 0; for (bool m : multi) n += m ? 1 : 0; return n; }
     void clearMulti() { if (multiCount() > 0) { multi.fill (false); eqDirty = true; repaint(); } }
     void showGroupMenu (juce::Point<int> screenPos);
+    void removeSelectedBands();   // les bandes choisies (ou la bande sélectionnée) reviennent à leurs réglages d'origine, coupées
     static constexpr int kOrder = 13, kN = 1 << kOrder, kPts = 384, kPeq = onirique::ParametricEQ::kBands;
     static constexpr float kEqRange = 20.0f;
 

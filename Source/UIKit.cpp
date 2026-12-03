@@ -797,6 +797,7 @@ void PillToggle::paintButton (juce::Graphics& g, bool highlighted, bool)
 SpectrumAnalyzer::SpectrumAnalyzer (OniriqueEQAudioProcessor& p, bool fullScreen) : bubble (p.apvts, p.peqListenHold), processor (p), full (fullScreen)
 {
     addChildComponent (bubble);
+    setWantsKeyboardFocus (true);   // Suppr : retirer les bandes choisies
     bubble.onRemoved = [this] { if (onBackgroundClick) onBackgroundClick(); };
     bubble.xOfHz = [this] (float hz) { return xOf (hz); };
     bubble.hzOfX = [this] (float x) { return hzOf (x); };
@@ -1111,6 +1112,7 @@ void SpectrumAnalyzer::mouseExit (const juce::MouseEvent&)
 void SpectrumAnalyzer::mouseDown (const juce::MouseEvent& e)
 {
     using namespace onirique;
+    grabKeyboardFocus();   // les touches (Suppr, Échap) vont à l'analyseur
     const int n = nodeAt (e.position);
     if (n < 0)
     {
@@ -1280,6 +1282,33 @@ void SpectrumAnalyzer::mouseWheelMove (const juce::MouseEvent& e, const juce::Mo
     qFlashFrames = 80;   // l'étiquette "Q" reste ~1.3 s après le dernier cran
 }
 
+bool SpectrumAnalyzer::keyPressed (const juce::KeyPress& k)
+{
+    if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) { removeSelectedBands(); return true; }
+    if (k == juce::KeyPress::escapeKey && multiCount() > 0) { clearMulti(); return true; }
+    return false;
+}
+
+void SpectrumAnalyzer::removeSelectedBands()
+{
+    using namespace onirique;
+    std::array<bool, kPeq> which = multi;
+    if (multiCount() < 2) { which.fill (false); which[(size_t) selected] = true; }
+    for (int b = 0; b < kPeq; ++b)
+    {
+        if (! which[(size_t) b]) continue;
+        for (auto* id : { ids::peqType[b], ids::peqFreq[b], ids::peqGain[b], ids::peqQ[b], ids::peqSlope[b], ids::peqDyn[b],
+                          ids::peqThr[b], ids::peqRange[b], ids::peqSc[b], ids::peqFollow[b] })
+            if (auto* p = processor.apvts.getParameter (id)) { p->beginChangeGesture(); p->setValueNotifyingHost (p->getDefaultValue()); p->endChangeGesture(); }
+        setParam (ids::peqOn[b], 0.0f);   // la bande retirée : coupée (elle redevient un point libre)
+    }
+    multi.fill (false);
+    closeBubble();
+    if (onBackgroundClick) onBackgroundClick();
+    eqDirty = true;
+    repaint();
+}
+
 void SpectrumAnalyzer::showGroupMenu (juce::Point<int> screenPos)
 {
     using namespace onirique;
@@ -1302,7 +1331,7 @@ void SpectrumAnalyzer::showGroupMenu (juce::Point<int> screenPos)
     menu.addSeparator();
     menu.addItem (3, "Switch on");
     menu.addItem (4, "Switch off");
-    menu.addItem (5, "Reset bands");
+    menu.addItem (5, "Delete bands (Del)");
     menu.addSeparator();
     menu.addItem (6, "Clear selection");
     juce::Component::SafePointer<SpectrumAnalyzer> safe (this);
@@ -1316,6 +1345,7 @@ void SpectrumAnalyzer::showGroupMenu (juce::Point<int> screenPos)
                             { if (auto* p = ap.getParameter (id)) { p->beginChangeGesture(); p->setValueNotifyingHost (p->convertTo0to1 (v)); p->endChangeGesture(); } };
                             auto get = [&ap] (const char* id) { return ap.getRawParameterValue (id)->load(); };
                             if (r == 6) { safe->clearMulti(); return; }
+                            if (r == 5) { safe->removeSelectedBands(); return; }
                             for (int b = 0; b < kPeq; ++b)
                             {
                                 if (! safe->multi[(size_t) b]) continue;
@@ -1707,8 +1737,8 @@ void SpectrumAnalyzer::paintEq (juce::Graphics& g)
         if (multiCount() > 1)
         {
             g.setColour (ui::bone.withAlpha (0.9f));
-            g.drawText (juce::String (multiCount()) + " BANDS SELECTED: drag one to move them all, right-click for DYN, FOLLOW, type...",
-                        juce::Rectangle<float> (x, y, 560.0f * u, 12.0f * u), juce::Justification::centredLeft, false);
+            g.drawText (juce::String (multiCount()) + " BANDS SELECTED: drag one to move them all, right-click for DYN, FOLLOW, type..., Del to delete",
+                        juce::Rectangle<float> (x, y, 640.0f * u, 12.0f * u), juce::Justification::centredLeft, false);
         }
         else if (anyDyn)
         {
