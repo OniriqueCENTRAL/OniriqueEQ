@@ -380,6 +380,66 @@ void OniriqueLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int
 }
 
 //==============================================================================
+//==============================================================================
+namespace
+{
+/** Le texte tapé, en valeur : virgule ou point, « k » pour mille, « Hz » et « dB » ignorés. */
+bool parseTyped (juce::String t, float& out)
+{
+    t = t.trim().toLowerCase().replaceCharacter (',', '.').removeCharacters (" ");
+    for (auto unit : { "khz", "hz", "db", "%" })
+        if (t.endsWith (unit)) { const bool k = juce::String (unit) == "khz"; t = t.dropLastCharacters ((int) std::strlen (unit)); if (k) t << "k"; break; }
+    bool kilo = false;
+    if (t.endsWith ("k")) { kilo = true; t = t.dropLastCharacters (1); }
+    if (! t.containsAnyOf ("0123456789")) return false;
+    out = t.getFloatValue() * (kilo ? 1000.0f : 1.0f);
+    return true;
+}
+} // namespace
+
+void typeValue (juce::Component& over, juce::Rectangle<float> area, juce::RangedAudioParameter* param)
+{
+    if (param == nullptr) return;
+    juce::Component* host = over.findParentComponentOfClass<juce::AudioProcessorEditor>();
+    if (host == nullptr) host = over.getTopLevelComponent();
+    auto* ed = new juce::TextEditor();
+    const auto r = host->getLocalArea (&over, area).expanded (2.0f);
+    const float h = juce::jmax (22.0f, r.getHeight());
+    ed->setBounds (juce::Rectangle<float> (juce::jmax (96.0f, r.getWidth()), h).withCentre (r.getCentre()).toNearestInt());
+    ed->setFont (ui::font (ui::Face::mono, h * 0.5f, true));
+    ed->setJustification (juce::Justification::centred);
+    ed->setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff120d0f));
+    ed->setColour (juce::TextEditor::textColourId, juce::Colours::white);
+    ed->setColour (juce::TextEditor::outlineColourId, onirique::look::emberLit.withAlpha (0.8f));
+    ed->setColour (juce::TextEditor::focusedOutlineColourId, onirique::look::emberLit);
+    ed->setColour (juce::TextEditor::highlightColourId, onirique::look::ember.withAlpha (0.45f));
+    ed->setColour (juce::CaretComponent::caretColourId, juce::Colours::white);
+    ed->setText (param->getCurrentValueAsText(), false);
+    host->addAndMakeVisible (ed);
+    juce::Component::SafePointer<juce::TextEditor> safe (ed);
+    auto done = std::make_shared<bool> (false);
+    auto finish = [safe, param, done] (bool keep)
+    {
+        if (*done || safe == nullptr) return;
+        *done = true;
+        float v = 0.0f;
+        if (keep && parseTyped (safe->getText(), v))
+        {
+            const auto& range = param->getNormalisableRange();
+            v = juce::jlimit (range.start, range.end, v);
+            param->beginChangeGesture();
+            param->setValueNotifyingHost (param->convertTo0to1 (v));
+            param->endChangeGesture();
+        }
+        juce::MessageManager::callAsync ([safe] { delete safe.getComponent(); });
+    };
+    ed->onReturnKey = [finish] { finish (true); };
+    ed->onEscapeKey = [finish] { finish (false); };
+    ed->onFocusLost = [finish] { finish (true); };
+    ed->grabKeyboardFocus();
+    ed->selectAll();
+}
+
 KnobComponent::KnobComponent (juce::AudioProcessorValueTreeState& apvts, const char* paramId,
                               const juce::String& t, const juce::String& minLabel, const juce::String& maxLabel,
                               Layout l, const juce::String& tooltip, juce::LookAndFeel& lnf, bool bipolar)
@@ -399,8 +459,9 @@ KnobComponent::KnobComponent (juce::AudioProcessorValueTreeState& apvts, const c
     props.set ("shown", 0.0f);     // à l'ouverture, les arcs se déploient jusqu'à leur valeur
     props.set ("glow", 0.0f);
 
-    if (auto* param = apvts.getParameter (paramId))
-        slider.setDoubleClickReturnValue (true, param->convertFrom0to1 (param->getDefaultValue()));   // double-clic = reset
+    param = apvts.getParameter (paramId);
+    if (param != nullptr)
+        slider.setDoubleClickReturnValue (true, param->convertFrom0to1 (param->getDefaultValue()));   // double-clic sur le bouton = reset
 
     slider.onDragStart = [this] { setFocus (hovering, true); };
     slider.onDragEnd   = [this] { setFocus (hovering, false); };
@@ -427,6 +488,11 @@ void KnobComponent::setFocus (bool hover, bool drag)
 }
 
 void KnobComponent::mouseEnter (const juce::MouseEvent&) { setFocus (true, dragging); }
+void KnobComponent::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    // double-clic sur la pastille de valeur (sous le bouton) : on tape la valeur
+    if (e.eventComponent == this && valueArea.contains (e.position)) typeValue (*this, valueArea, param);
+}
 void KnobComponent::mouseExit (const juce::MouseEvent&)  { setFocus (false, dragging); }
 
 void KnobComponent::tick()
@@ -554,9 +620,10 @@ void DragValue::mouseExit (const juce::MouseEvent&)
     if (! dragging && onFocusChange) onFocusChange (false);
 }
 
-void DragValue::mouseDown (const juce::MouseEvent&)
+void DragValue::mouseDown (const juce::MouseEvent& e)
 {
     if (param == nullptr) return;
+    if (e.mods.isCommandDown()) { attachment->setValueAsCompleteGesture (param->convertFrom0to1 (param->getDefaultValue())); return; }   // valeur d'origine
     dragging = true;
     startNorm = param->getValue();
     attachment->beginGesture();
@@ -580,7 +647,7 @@ void DragValue::mouseUp (const juce::MouseEvent&)
 
 void DragValue::mouseDoubleClick (const juce::MouseEvent&)
 {
-    if (param != nullptr) attachment->setValueAsCompleteGesture (param->convertFrom0to1 (param->getDefaultValue()));
+    typeValue (*this, getLocalBounds().toFloat(), param);   // double-clic : on tape la valeur
 }
 
 void DragValue::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
@@ -1045,21 +1112,66 @@ void SpectrumAnalyzer::mouseDown (const juce::MouseEvent& e)
 {
     using namespace onirique;
     const int n = nodeAt (e.position);
-    if (n < 0) { closeBubble(); if (onBackgroundClick) onBackgroundClick(); return; }
+    if (n < 0)
+    {
+        // clic droit dans le vide avec plusieurs bandes choisies : leurs réglages groupés
+        if (e.mods.isPopupMenu()) { if (multiCount() > 1) showGroupMenu (e.getScreenPosition()); return; }
+        closeBubble();
+        if (onBackgroundClick) onBackgroundClick();
+        // tirer dans le vide : un cadre qui choisit les bandes (Maj : en plus de celles déjà choisies)
+        if (! e.mods.isShiftDown()) clearMulti();
+        lasso = true;
+        lassoA = lassoB = e.position;
+        return;
+    }
+    if (e.mods.isPopupMenu())
+    {
+        if (multi[(size_t) n] && multiCount() > 1) { showGroupMenu (e.getScreenPosition()); return; }
+        select (n);
+        showBandMenu (*this, processor.apvts, n, e.getScreenPosition());
+        return;
+    }
+    if (e.mods.isShiftDown())
+    {
+        // Maj + clic : cette bande entre dans la sélection, ou en sort
+        if (multiCount() == 0) multi[(size_t) selected] = true;
+        multi[(size_t) n] = ! multi[(size_t) n];
+        eqDirty = true;
+        select (n);
+        return;
+    }
+    if (! multi[(size_t) n]) clearMulti();   // une autre bande : on revient à une seule
     select (n);
-    if (e.mods.isPopupMenu()) { showBandMenu (*this, processor.apvts, n, e.getScreenPosition()); return; }
     dragNode = n;
-    processor.peqListenHold.store (true);    // casque armé : on entend cette bande tant qu'on la tient
+    processor.peqListenHold.store (multiCount() < 2);   // casque armé : on entend cette bande tant qu'on la tient (seule)
     dragStart = e.position;
     dragF0 = band (n).freq;
     dragG0 = band (n).gainDb;
-    for (auto* id : { ids::peqFreq[n], ids::peqGain[n] })
-        if (auto* p = processor.apvts.getParameter (id)) p->beginChangeGesture();
+    for (int b = 0; b < kPeq; ++b)
+        if (b == n || (multi[(size_t) b] && multiCount() > 1))
+        {
+            groupF0[(size_t) b] = band (b).freq;
+            groupG0[(size_t) b] = band (b).gainDb;
+            for (auto* id : { ids::peqFreq[b], ids::peqGain[b] })
+                if (auto* p = processor.apvts.getParameter (id)) p->beginChangeGesture();
+        }
 }
 
 void SpectrumAnalyzer::mouseDrag (const juce::MouseEvent& e)
 {
     using namespace onirique;
+    if (lasso)
+    {
+        const auto plot = plotArea();
+        lassoB = { juce::jlimit (plot.getX(), plot.getRight(), e.position.x), juce::jlimit (plot.getY(), plot.getBottom(), e.position.y) };
+        const auto r = juce::Rectangle<float> (lassoA, lassoB);
+        bool changed = false;
+        for (int b = 0; b < kPeq; ++b)
+            if (r.contains (nodePos (b)) && ! multi[(size_t) b]) { multi[(size_t) b] = true; changed = true; }
+        if (changed) eqDirty = true;
+        repaint();
+        return;
+    }
     if (dragNode < 0) return;
     if (band (dragNode).on == false) setParam (ids::peqOn[dragNode], 1.0f);   // tirer une bande coupée l'allume
     // Maj : réglage fin (le point avance 4 fois moins vite que la souris)
@@ -1079,15 +1191,37 @@ void SpectrumAnalyzer::flushDrag()
     pending = false;
     setParam (ids::peqFreq[dragNode], pendingF, false);
     if (ParametricEQ::hasGain (band (dragNode).type)) setParam (ids::peqGain[dragNode], pendingG, false);
+    // plusieurs bandes choisies : elles bougent ensemble (même rapport de fréquence, même écart de gain)
+    if (multiCount() > 1 && multi[(size_t) dragNode])
+    {
+        const float ratio = pendingF / juce::jmax (1.0f, groupF0[(size_t) dragNode]), dg = pendingG - groupG0[(size_t) dragNode];
+        for (int b = 0; b < kPeq; ++b)
+            if (b != dragNode && multi[(size_t) b])
+            {
+                setParam (ids::peqFreq[b], juce::jlimit (20.0f, 20000.0f, groupF0[(size_t) b] * ratio), false);
+                if (ParametricEQ::hasGain (band (b).type)) setParam (ids::peqGain[b], juce::jlimit (-18.0f, 18.0f, groupG0[(size_t) b] + dg), false);
+            }
+    }
 }
 
 void SpectrumAnalyzer::mouseUp (const juce::MouseEvent&)
 {
     using namespace onirique;
+    if (lasso)
+    {
+        lasso = false;
+        // une seule bande dans le cadre : c'est la bande choisie, comme d'un clic
+        if (multiCount() == 1) for (int b = 0; b < kPeq; ++b) if (multi[(size_t) b]) { multi.fill (false); select (b); }
+        eqDirty = true;
+        repaint();
+        return;
+    }
     if (dragNode < 0) return;
     flushDrag();   // la dernière position, avant de clore le geste
-    for (auto* id : { ids::peqFreq[dragNode], ids::peqGain[dragNode] })
-        if (auto* p = processor.apvts.getParameter (id)) p->endChangeGesture();
+    for (int b = 0; b < kPeq; ++b)
+        if (b == dragNode || (multi[(size_t) b] && multiCount() > 1))
+            for (auto* id : { ids::peqFreq[b], ids::peqGain[b] })
+                if (auto* p = processor.apvts.getParameter (id)) p->endChangeGesture();
     dragNode = -1;
     processor.peqListenHold.store (false);   // bande relâchée : on réentend toute la voix
 }
@@ -1144,6 +1278,68 @@ void SpectrumAnalyzer::mouseWheelMove (const juce::MouseEvent& e, const juce::Mo
     select (n);
     qFlashBand = n;
     qFlashFrames = 80;   // l'étiquette "Q" reste ~1.3 s après le dernier cran
+}
+
+void SpectrumAnalyzer::showGroupMenu (juce::Point<int> screenPos)
+{
+    using namespace onirique;
+    static const char* names[] { "Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch" };
+    juce::PopupMenu menu;
+    menu.setLookAndFeel (&getLookAndFeel());
+    menu.addSectionHeader (juce::String (multiCount()) + " BANDS SELECTED");
+    menu.addItem (1, "Dynamic ON (bells and shelves)");
+    menu.addItem (2, "Dynamic OFF");
+    {
+        juce::PopupMenu fm;
+        for (int k = 0; k < followNames().size(); ++k) fm.addItem (100 + k, followHint (k));
+        menu.addSubMenu ("Follow the voice", fm);
+    }
+    {
+        juce::PopupMenu tm;
+        for (int t = 0; t < ParametricEQ::numTypes; ++t) tm.addItem (200 + t, names[t]);
+        menu.addSubMenu ("Type", tm);
+    }
+    menu.addSeparator();
+    menu.addItem (3, "Switch on");
+    menu.addItem (4, "Switch off");
+    menu.addItem (5, "Reset bands");
+    menu.addSeparator();
+    menu.addItem (6, "Clear selection");
+    juce::Component::SafePointer<SpectrumAnalyzer> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (juce::Rectangle<int> (screenPos.x, screenPos.y, 1, 1))
+                            .withParentComponent (findParentComponentOfClass<juce::AudioProcessorEditor>()),
+                        [safe] (int r)
+                        {
+                            if (safe == nullptr || r == 0) return;
+                            auto& ap = safe->processor.apvts;
+                            auto set = [&ap] (const char* id, float v)
+                            { if (auto* p = ap.getParameter (id)) { p->beginChangeGesture(); p->setValueNotifyingHost (p->convertTo0to1 (v)); p->endChangeGesture(); } };
+                            auto get = [&ap] (const char* id) { return ap.getRawParameterValue (id)->load(); };
+                            if (r == 6) { safe->clearMulti(); return; }
+                            for (int b = 0; b < kPeq; ++b)
+                            {
+                                if (! safe->multi[(size_t) b]) continue;
+                                const int type = juce::roundToInt (get (ids::peqType[b]));
+                                if (r == 1 && ParametricEQ::canBeDynamic (type))
+                                {
+                                    set (ids::peqDyn[b], 1.0f);
+                                    if (std::abs (get (ids::peqRange[b])) < 0.5f) set (ids::peqRange[b], -4.0f);
+                                    set (ids::peqOn[b], 1.0f);
+                                }
+                                else if (r == 2) set (ids::peqDyn[b], 0.0f);
+                                else if (r == 3) set (ids::peqOn[b], 1.0f);
+                                else if (r == 4) set (ids::peqOn[b], 0.0f);
+                                else if (r == 5)
+                                {
+                                    for (auto* id : { ids::peqType[b], ids::peqFreq[b], ids::peqGain[b], ids::peqQ[b], ids::peqSlope[b],
+                                                      ids::peqDyn[b], ids::peqThr[b], ids::peqRange[b], ids::peqFollow[b], ids::peqOn[b] })
+                                        if (auto* p = ap.getParameter (id)) { p->beginChangeGesture(); p->setValueNotifyingHost (p->getDefaultValue()); p->endChangeGesture(); }
+                                }
+                                else if (r >= 100 && r < 110) { set (ids::peqFollow[b], (float) (r - 100)); set (ids::peqOn[b], 1.0f); }
+                                else if (r >= 200 && r < 200 + ParametricEQ::numTypes) { set (ids::peqType[b], (float) (r - 200)); set (ids::peqOn[b], 1.0f); }
+                            }
+                            safe->eqDirty = true;
+                        });
 }
 
 void SpectrumAnalyzer::showBandMenu (juce::Component& target, juce::AudioProcessorValueTreeState& apvts, int b, juce::Point<int> screenPos)
@@ -1437,6 +1633,12 @@ void SpectrumAnalyzer::paintEq (juce::Graphics& g)
         const auto dot = juce::Rectangle<float> (2.0f * r, 2.0f * r).withCentre (c);
         juce::Path ring;
         ring.addEllipse (dot);
+        if (multi[(size_t) b] && multiCount() > 1)
+        {
+            // dans la sélection : un anneau clair autour du point
+            g.setColour (ui::bone.withAlpha (0.85f));
+            g.drawEllipse (dot.expanded (5.0f * u), std::max (1.2f, 1.6f * u));
+        }
         if (bd.on)
         {
             ui::strokeGlow (g, ring, ui::ember, 1.4f * u, (0.4f + 0.6f * gl) * eqAmt);
@@ -1502,7 +1704,13 @@ void SpectrumAnalyzer::paintEq (juce::Graphics& g)
             g.drawText (txt, juce::Rectangle<float> (x + 20.0f * u, y, tw, 12.0f * u), juce::Justification::centredLeft, false);
             x += 20.0f * u + tw + 16.0f * u;
         }
-        if (anyDyn)
+        if (multiCount() > 1)
+        {
+            g.setColour (ui::bone.withAlpha (0.9f));
+            g.drawText (juce::String (multiCount()) + " BANDS SELECTED: drag one to move them all, right-click for DYN, FOLLOW, type...",
+                        juce::Rectangle<float> (x, y, 560.0f * u, 12.0f * u), juce::Justification::centredLeft, false);
+        }
+        else if (anyDyn)
         {
             g.setColour (ui::ember.withAlpha (0.8f));
             g.drawText ("DYNAMIC: dotted = full cut, solid = live", juce::Rectangle<float> (x, y, 300.0f * u, 12.0f * u),
@@ -1566,6 +1774,15 @@ void SpectrumAnalyzer::paint (juce::Graphics& g)
     g.setOpacity (1.0f);
     if (eqInLayer) g.drawImageTransformed (eqLayer, toLogical);
     else { paintEq (g); eqDirty = false; }
+
+    if (lasso)
+    {
+        const auto r = juce::Rectangle<float> (lassoA, lassoB);
+        g.setColour (ui::ember.withAlpha (0.10f));
+        g.fillRoundedRectangle (r, 4.0f);
+        g.setColour (onirique::look::emberLit.withAlpha (0.8f));
+        g.drawRoundedRectangle (r, 4.0f, 1.2f);
+    }
 }
 
 
@@ -1927,6 +2144,14 @@ void BandBubble::mouseDrag (const juce::MouseEvent& e)
     p->setValueNotifyingHost (p->convertTo0to1 (hz));
 }
 
+void BandBubble::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    const auto z = zoneAt (e.position);
+    if (z == dragFreq) typeValue (*this, zFreq, apvts.getParameter (ids::peqFreq[band]));
+    else if (z == dragGain) typeValue (*this, zGain, apvts.getParameter (ids::peqGain[band]));
+    else if (z == dragQ) typeValue (*this, zQ, apvts.getParameter (ids::peqQ[band]));
+}
+
 void BandBubble::mouseUp (const juce::MouseEvent& e)
 {
     if (dragging != none)
@@ -2262,6 +2487,23 @@ void IconButton::paintButton (juce::Graphics& g, bool, bool)
         return;
     }
 
+    if (icon == Icon::undo || icon == Icon::redo)
+    {
+        // une flèche courbe : vers la gauche (annuler) ou vers la droite (rétablir)
+        const float dir = icon == Icon::undo ? 1.0f : -1.0f, rad = s * 0.42f;
+        juce::Path arc;
+        arc.addCentredArc (cx, cy + rad * 0.25f, rad, rad, 0.0f, dir * -1.9f, dir * 0.9f, true);
+        const auto tip = arc.getPointAlongPath (0.0f);
+        juce::Path head;
+        const float hs = rad * 0.55f;
+        head.addTriangle (tip.x - dir * hs * 0.1f, tip.y - hs * 0.75f, tip.x - dir * hs * 0.1f, tip.y + hs * 0.75f, tip.x - dir * hs * 1.1f, tip.y);
+        const auto c = ui::haze.interpolatedWith (ui::bone, juce::jmax (0.4f, glow)).withMultipliedAlpha (isEnabled() ? 1.0f : 0.35f);
+        g.setColour (c);
+        g.strokePath (arc, juce::PathStrokeType (std::max (1.3f, 1.9f * u), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.fillPath (head);
+        return;
+    }
+
     // pictogramme : 4 coins vers l'extérieur (plein écran) ou vers l'intérieur (sortie)
     const float k = s * 0.36f;
     juce::Path ic;
@@ -2403,6 +2645,11 @@ EqFullView::EqFullView (OniriqueEQAudioProcessor& p) : analyzer (p, true), proce
     children.push_back (&instancesButton);
     instancesButton.setTooltip ("Every ONIRIQUE EQ in your session, one row per track: see all the curves together and shape any of them from here.");
     instancesButton.onClick = [this] { panel.setOpen (false); instanceList.setOpen (instancesButton.getToggleState()); };
+    for (auto* b : { &undoButton, &redoButton }) { addAndMakeVisible (*b); children.push_back (b); }
+    undoButton.setTooltip ("Undo the last change (bands, gain, presets...).");
+    redoButton.setTooltip ("Redo the change you just undid.");
+    undoButton.onClick = [this] { processor.history.undoStep(); };
+    redoButton.onClick = [this] { processor.history.redoStep(); };
     addChildComponent (instanceList);
     instanceList.onClose = [this] { instancesButton.setToggleState (false, juce::dontSendNotification); };
 }
@@ -2452,6 +2699,14 @@ void EqFullView::tick()
     if (! isVisible()) return;
     for (auto* a : children) a->tick();
     if (const auto t = processingText(); t != info) { info = t; repaint (infoArea.getSmallestIntegerContainer().expanded (2)); }
+    // annuler / rétablir : les réglages regardés quelques fois par seconde
+    if (++historyTicks >= 6)
+    {
+        historyTicks = 0;
+        processor.history.poll();
+        undoButton.setEnabled (processor.history.canUndo());
+        redoButton.setEnabled (processor.history.canRedo());
+    }
 }
 
 void EqFullView::resized()
@@ -2463,8 +2718,10 @@ void EqFullView::resized()
     listenButton.setBounds (juce::Rectangle<float> (126.0f * u, 30.0f * u).withRightX ((float) power.getX() - 10.0f * u).withY (titleArea.getCentreY() - 15.0f * u).toNearestInt());
     modeBox.setBounds (juce::Rectangle<float> (196.0f * u, 30.0f * u).withRightX ((float) listenButton.getX() - 12.0f * u).withY (titleArea.getCentreY() - 15.0f * u).toNearestInt());
     instancesButton.setBounds (juce::Rectangle<float> (122.0f * u, 30.0f * u).withRightX ((float) modeBox.getX() - 12.0f * u).withY (titleArea.getCentreY() - 15.0f * u).toNearestInt());
+    redoButton.setBounds (juce::Rectangle<float> (34.0f * u, 30.0f * u).withRightX ((float) instancesButton.getX() - 10.0f * u).withY (titleArea.getCentreY() - 15.0f * u).toNearestInt());
+    undoButton.setBounds (juce::Rectangle<float> (34.0f * u, 30.0f * u).withRightX ((float) redoButton.getX() - 6.0f * u).withY (titleArea.getCentreY() - 15.0f * u).toNearestInt());
     const float infoX = titleArea.getX() + 24.0f * u + ui::textWidth (ui::font (ui::Face::display, 22.0f * u, true, 0.08f), "PARAMETRIC EQ") + 24.0f * u;
-    infoArea = { infoX, titleArea.getY(), (float) instancesButton.getX() - 16.0f * u - infoX, titleArea.getHeight() };
+    infoArea = { infoX, titleArea.getY(), (float) undoButton.getX() - 16.0f * u - infoX, titleArea.getHeight() };
     r.removeFromTop (8.0f * u);
     analyzer.setBounds (r.toNearestInt());
     instanceList.setBounds (r.toNearestInt());

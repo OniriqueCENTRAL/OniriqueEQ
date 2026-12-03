@@ -4,6 +4,7 @@
 #include <juce_dsp/juce_dsp.h>
 #include "DSP/EqEngine.h"
 #include "Parameters.h"
+#include "EditHistory.h"
 #include <cstdio>
 #include <map>
 
@@ -246,6 +247,36 @@ int main()
             check (voicedCount > (int) t.size() / 5 && lo > 60.0f && hi < 1100.0f, juce::String::fromUTF8 ("prise de voix : des notes trouvées, dans la tessiture d'une voix"));
         }
         else std::printf ("   (prise de voix absente)\n");
+    }
+
+    // ---- 9) annuler / rétablir
+    {
+        struct Dummy : juce::AudioProcessor
+        {
+            Dummy() : AudioProcessor (BusesProperties().withOutput ("Out", juce::AudioChannelSet::stereo(), true)) {}
+            const juce::String getName() const override { return "x"; }
+            void prepareToPlay (double, int) override {} void releaseResources() override {}
+            void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
+            double getTailLengthSeconds() const override { return 0; } bool acceptsMidi() const override { return false; } bool producesMidi() const override { return false; }
+            juce::AudioProcessorEditor* createEditor() override { return nullptr; } bool hasEditor() const override { return false; }
+            int getNumPrograms() override { return 1; } int getCurrentProgram() override { return 0; } void setCurrentProgram (int) override {}
+            const juce::String getProgramName (int) override { return {}; } void changeProgramName (int, const juce::String&) override {}
+            void getStateInformation (juce::MemoryBlock&) override {} void setStateInformation (const void*, int) override {}
+        } proc;
+        juce::AudioProcessorValueTreeState apvts (proc, nullptr, "STATE", createLayout());
+        EditHistory h (apvts);
+        auto* gain = apvts.getParameter (ids::peqGain[2]);
+        auto* dyn = apvts.getParameter (ids::peqDyn[2]);
+        auto settle = [&] { for (int i = 0; i < 4; ++i) h.poll(); };
+        gain->setValueNotifyingHost (gain->convertTo0to1 (-6.0f)); settle();
+        dyn->setValueNotifyingHost (1.0f); gain->setValueNotifyingHost (gain->convertTo0to1 (-9.0f)); settle();   // un pas, deux réglages
+        h.undoStep();
+        const bool back1 = std::abs (gain->convertFrom0to1 (gain->getValue()) + 6.0f) < 0.05f && dyn->getValue() < 0.5f;
+        h.undoStep();
+        const bool back0 = std::abs (gain->convertFrom0to1 (gain->getValue())) < 0.05f;
+        h.redoStep(); h.redoStep();
+        const bool again = std::abs (gain->convertFrom0to1 (gain->getValue()) + 9.0f) < 0.05f && dyn->getValue() > 0.5f;
+        check (back1 && back0 && again, juce::String::fromUTF8 ("annuler / rétablir : chaque réglage revient, pas à pas, et revient encore"));
     }
 
     std::printf (failures == 0 ? "\nTOUT EST BON\n" : "\n%d ECHEC(S)\n", failures);

@@ -9,6 +9,7 @@
 #include "DSP/SpectrumTap.h"
 #include "StockPresets.h"
 #include "Instances.h"
+#include "EditHistory.h"
 
 class OniriqueEQAudioProcessor : public juce::AudioProcessor,
                                  private juce::AudioProcessorValueTreeState::Listener,
@@ -65,6 +66,8 @@ public:
     onirique::PresetBank presets { apvts, "EQ", onirique::eqpresets::stockPresets(), onirique::eqpresets::tagNames(),
                                    onirique::eqpresets::notStored() };
     onirique::SpectrumTap inputTap, outputTap;   // analyseur : entrée et sortie du plugin (mono)
+    /** ANNULER / RÉTABLIR (gardé ici : fermer la fenêtre ne le perd pas). */
+    onirique::EditHistory history { apvts };
 
     // lus par l'interface
     float getPeqBandGainDb (int b) const noexcept { return engine.getBandGainDb (b); }

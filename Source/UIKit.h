@@ -125,6 +125,10 @@ private:
 
 // Bouton rotatif (ou curseur vertical, Layout::fader) complet : nom + contrôle + valeur dans une
 // pastille. L'arc lumineux suit la valeur en glissant ; il s'illumine au survol et pendant le réglage.
+/** Une valeur tapée au clavier, à la place de ce qu'on voit (double-clic) : « 1.2k », « 1200 », « -2.7 », « 3 dB »…
+    Entrée valide, Échap annule ; cliquer ailleurs valide aussi. */
+void typeValue (juce::Component& over, juce::Rectangle<float> area, juce::RangedAudioParameter* param);
+
 class KnobComponent : public juce::Component, public Animated
 {
 public:
@@ -147,10 +151,12 @@ public:
     void tick() override;
     void mouseEnter (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;   // double-clic sur la valeur : on la tape
 
 private:
     void setFocus (bool hover, bool drag);
 
+    juce::RangedAudioParameter* param = nullptr;
     juce::Slider slider;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
     juce::String title;
@@ -286,6 +292,7 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;   // double-clic sur la fréquence, le gain ou le Q : on le tape
 
 private:
     enum Zone { none = -1, power, listen, close, slopeUp, slopeDown, typeMenu, dragFreq, dragGain, dragQ };
@@ -399,6 +406,15 @@ public:
     static void showBandMenu (juce::Component& target, juce::AudioProcessorValueTreeState&, int band, juce::Point<int> screenPos);
 
 private:
+    // ---- plusieurs bandes à la fois : un cadre tiré dans le vide les sélectionne (Maj+clic : une de plus / de moins) ;
+    //      tirer l'une les déplace toutes, clic droit : les réglages groupés (DYN, FOLLOW, type…)
+    std::array<bool, onirique::ParametricEQ::kBands> multi {};
+    bool lasso = false;
+    juce::Point<float> lassoA, lassoB;
+    std::array<float, onirique::ParametricEQ::kBands> groupF0 {}, groupG0 {};
+    int multiCount() const noexcept { int n = 0; for (bool m : multi) n += m ? 1 : 0; return n; }
+    void clearMulti() { if (multiCount() > 0) { multi.fill (false); eqDirty = true; repaint(); } }
+    void showGroupMenu (juce::Point<int> screenPos);
     static constexpr int kOrder = 13, kN = 1 << kOrder, kPts = 384, kPeq = onirique::ParametricEQ::kBands;
     static constexpr float kEqRange = 20.0f;
 
@@ -480,7 +496,7 @@ private:
 class IconButton : public juce::Button, public Animated
 {
 public:
-    enum class Icon { expand, collapse, headphones };   // headphones : interrupteur (écoute de la bande), braise quand il est allumé
+    enum class Icon { expand, collapse, headphones, undo, redo };   // headphones : interrupteur (écoute de la bande), braise quand il est allumé
     explicit IconButton (Icon i) : juce::Button ("icon"), icon (i) { if (i == Icon::headphones) setClickingTogglesState (true); }
     void setText (const juce::String& t) { text = t; repaint(); }
     void paintButton (juce::Graphics&, bool highlighted, bool down) override;
@@ -606,6 +622,8 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> listenAtt;
     BandPanel panel;   // réglages de la bande sélectionnée, flottant en bas de l'analyseur
     PillToggle instancesButton { "INSTANCES", PillToggle::Style::mini };   // tous les ONIRIQUE EQ de la session
+    IconButton undoButton { IconButton::Icon::undo }, redoButton { IconButton::Icon::redo };   // annuler / rétablir
+    int historyTicks = 0;
     InstanceList instanceList { processor };
     std::vector<Animated*> children;
     juce::Rectangle<float> titleArea, infoArea;
