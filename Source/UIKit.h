@@ -240,6 +240,29 @@ private:
     float pos = 0.0f;   // la pastille braise glisse de INT (0) à EXT (1)
 };
 
+// FOLLOW d'une bande : gélule « FOLLOW | OFF · F0 / 2 · F0 · H2 … H8 ». La bande suit la note chantée (ou une de ses
+// harmoniques) au lieu de rester sur FREQ ; à droite, la note entendue en ce moment. Clic : le menu des choix.
+class FollowSwitch : public juce::Component, public juce::SettableTooltipClient, public Animated
+{
+public:
+    FollowSwitch (juce::AudioProcessorValueTreeState&, const juce::String& paramId);
+    std::function<float()> voiceHz;   // la note chantée (Hz), 0 : pas de note en ce moment
+    void paint (juce::Graphics&) override;
+    void tick() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseEnter (const juce::MouseEvent&) override { hover = true; repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { hover = false; repaint(); }
+    static juce::String noteName (float hz);
+
+private:
+    juce::RangedAudioParameter* param = nullptr;
+    std::unique_ptr<juce::ParameterAttachment> attachment;
+    int choice = 0;
+    bool hover = false;
+    float lit = 0.0f;
+    juce::String shownNote;
+};
+
 // Bulle au-dessus du point de la bande sélectionnée : marche / arrêt, fréquence, écoute (casque, maintenir), retirer la
 // bande (x) ; Q (et gain) ; pente des coupes (flèches) ou type de la bande (menu). Pointe vers le point de la bande.
 class BandBubble : public juce::Component, public Animated
@@ -300,6 +323,7 @@ public:
     std::function<void (int)> onBand;     // < >
     std::function<void()> onClose;        // x
     std::function<bool()> sidechainLive;   // un sidechain avec du signal arrive (le « SC » s'allume)
+    std::function<float (bool sc)> voiceHz;   // la note chantée (Hz, 0 : pas de note) : l'entrée, ou le sidechain
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -321,6 +345,7 @@ private:
         std::unique_ptr<KnobComponent> freq, gain, q;
         std::unique_ptr<DragValue> thr, range;
         std::unique_ptr<ScSwitch> sc;   // SIDECHAIN de la bande dynamique : INT / EXT
+        std::unique_ptr<FollowSwitch> follow;   // FOLLOW : la bande suit la note chantée
         PowerButton power;
         PillToggle dyn { "DYN", PillToggle::Style::mini };
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> powerAtt, dynAtt;

@@ -24,6 +24,20 @@ namespace ids
     inline constexpr const char* peqSc[8]    { "peq1Sidechain", "peq2Sidechain", "peq3Sidechain", "peq4Sidechain", "peq5Sidechain", "peq6Sidechain", "peq7Sidechain", "peq8Sidechain" };
     // RANGE d'une bande dynamique : ce que la bande ajoute à son GAIN (fixe) quand sa zone dépasse le seuil
     inline constexpr const char* peqRange[8] { "peq1Range", "peq2Range", "peq3Range", "peq4Range", "peq5Range", "peq6Range", "peq7Range", "peq8Range" };
+    // FOLLOW : la bande suit la fondamentale de la voix (ou une de ses harmoniques) au lieu de rester sur FREQ
+    inline constexpr const char* peqFollow[8] { "peq1Follow", "peq2Follow", "peq3Follow", "peq4Follow", "peq5Follow", "peq6Follow", "peq7Follow", "peq8Follow" };
+}
+
+/** FOLLOW : OFF, la moitié de la fondamentale (une coupe juste sous la voix), la fondamentale, puis ses harmoniques. */
+inline const juce::StringArray& followNames()
+{
+    static const juce::StringArray n { "Off", "F0 / 2", "F0", "H2", "H3", "H4", "H5", "H6", "H8" };
+    return n;
+}
+inline float followMultiplier (int index) noexcept
+{
+    static const float m[9] { 0.0f, 0.5f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f };
+    return m[juce::jlimit (0, 8, index)];
 }
 
 inline const juce::StringArray& phaseModeNames()
@@ -104,6 +118,8 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     for (int b = 0; b < 8; ++b)
         p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ids::peqRange[b], 1 }, "Band " + String (b + 1) + " Dynamic Range",
             NormalisableRange<float> (-18.0f, 18.0f, 0.1f), -6.0f, Attr().withLabel ("dB").withStringFromValueFunction (dbText)));
+    for (int b = 0; b < 8; ++b)
+        p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ids::peqFollow[b], 1 }, "Band " + String (b + 1) + " Follow", followNames(), 0));
     return { p.begin(), p.end() };
 }
 

@@ -18,6 +18,7 @@ OniriqueEQAudioProcessor::OniriqueEQAudioProcessor()
         for (int k = 0; k < 8; ++k) pPeq[b][k] = apvts.getRawParameterValue (id[k]);
         pSc[b] = apvts.getRawParameterValue (ids::peqSc[b]);
         pRange[b] = apvts.getRawParameterValue (ids::peqRange[b]);
+        pFollow[b] = apvts.getRawParameterValue (ids::peqFollow[b]);
     }
     pPower      = apvts.getRawParameterValue (ids::peqPower);
     pBypass     = apvts.getRawParameterValue (ids::bypass);
@@ -56,6 +57,7 @@ EqEngine::Params OniriqueEQAudioProcessor::readParams() const noexcept
         x.thrDb  = pPeq[b][7]->load();
         x.scExt  = pSc[b]->load() > 0.5f;
         x.rangeDb = pRange[b]->load();
+        x.follow = juce::roundToInt (pFollow[b]->load());
     }
     p.eqOn = pPower->load() > 0.5f;
     p.bypass = pBypass->load() > 0.5f;

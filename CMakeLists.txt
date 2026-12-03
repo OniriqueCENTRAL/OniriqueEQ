@@ -91,3 +91,16 @@ target_link_libraries(OniriqueEQ
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+# Banc d'essai du moteur (hors du plugin) : cmake -DONIRIQUE_TESTS=ON
+option(ONIRIQUE_TESTS "Compiler le banc d'essai EqBench" OFF)
+if(ONIRIQUE_TESTS)
+    juce_add_console_app(EqBench PRODUCT_NAME "EqBench")
+    target_sources(EqBench PRIVATE Tests/EqBench.cpp)
+    target_include_directories(EqBench PRIVATE Source)
+    target_compile_definitions(EqBench PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    if(MSVC)
+        target_compile_options(EqBench PRIVATE /utf-8)
+    endif()
+    target_link_libraries(EqBench PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+endif()

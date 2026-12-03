@@ -48,6 +48,7 @@ public:
         float thrDb = -30.0f;
         float rangeDb = 0.0f;          // mode dynamique : ce qui s'ajoute au GAIN quand la zone dépasse le seuil
         bool scExt = false;            // SIDECHAIN : le détecteur écoute l'entrée sidechain du plugin (sinon le signal de la bande)
+        int follow = 0;                // FOLLOW : 0 = FREQ ; sinon la fondamentale de la voix × followMultiplier (moteur)
     };
 
     static bool hasGain (int type) noexcept      { return type == bell || type == lowShelf || type == highShelf; }

@@ -81,8 +81,8 @@ public:
         conv.process (ctx);
     }
 
-    // une bande statique (dans le FIR) : allumée et pas dynamique
-    static bool inFir (const ParametricEQ::Band& b) noexcept { return b.on && ! (b.dyn && ParametricEQ::canBeDynamic (b.type)); }
+    // une bande statique (dans le FIR) : allumée, pas dynamique, et ne suit pas la voix (FOLLOW)
+    static bool inFir (const ParametricEQ::Band& b) noexcept { return b.on && ! (b.dyn && ParametricEQ::canBeDynamic (b.type)) && b.follow == 0; }
 
     // le filtre de ces réglages (public : sert aux tests)
     juce::AudioBuffer<float> design (const Bands& bands) const

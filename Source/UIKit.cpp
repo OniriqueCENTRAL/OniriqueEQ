@@ -859,7 +859,8 @@ bool SpectrumAnalyzer::updateCurves (double fs)
     {
         bd[(size_t) b] = band (b);
         const auto& x = bd[(size_t) b];
-        const bool dyn = x.on && x.dyn && ParametricEQ::canBeDynamic (x.type);
+        // une bande dynamique, ou qui suit la voix (son gain s'efface hors des notes) : le gain qu'elle applique vraiment
+        const bool dyn = x.on && ((x.dyn && ParametricEQ::canBeDynamic (x.type)) || (x.follow > 0 && ParametricEQ::hasGain (x.type)));
         anyDyn |= dyn;
         moved |= ui::approach (liveGain[b], dyn ? processor.getPeqBandGainDb (b) : x.gainDb, dyn ? 0.35f : 1.0f);
     }
@@ -990,6 +991,8 @@ onirique::ParametricEQ::Band SpectrumAnalyzer::band (int b) const
     bd.dyn = param (ids::peqDyn[b]) > 0.5f;
     bd.thrDb = param (ids::peqThr[b]);
     bd.rangeDb = param (ids::peqRange[b]);
+    bd.follow = juce::roundToInt (param (ids::peqFollow[b]));
+    if (bd.on && bd.follow > 0) bd.freq = processor.getPeqBandFreq (b);   // FOLLOW : là où la voix l'a menée
     return bd;
 }
 
@@ -1164,6 +1167,12 @@ void SpectrumAnalyzer::showBandMenu (juce::Component& target, juce::AudioProcess
     menu.addSeparator();
     menu.addItem (102, ParametricEQ::canBeDynamic (cur) ? "Dynamic (acts only above its threshold)" : "Dynamic (bell and shelves only)",
                   ParametricEQ::canBeDynamic (cur), dyn && ParametricEQ::canBeDynamic (cur));
+    {
+        juce::PopupMenu fm;
+        const int follow = juce::roundToInt (apvts.getRawParameterValue (ids::peqFollow[b])->load());
+        for (int k = 0; k < followNames().size(); ++k) fm.addItem (200 + k, k == 0 ? juce::String ("Off (stay on FREQ)") : followNames()[k], true, k == follow);
+        menu.addSubMenu ("Follow the voice", fm);
+    }
     menu.addSeparator();
     menu.addItem (100, on ? "Switch band off" : "Switch band on");
     menu.addItem (101, "Reset band");
@@ -1189,10 +1198,11 @@ void SpectrumAnalyzer::showBandMenu (juce::Component& target, juce::AudioProcess
                                 if (nowDyn && std::abs (get (ids::peqRange[b])) < 0.5f) set (ids::peqRange[b], -4.0f);
                                 set (ids::peqOn[b], 1.0f);
                             }
+                            else if (r >= 200 && r < 209) { set (ids::peqFollow[b], (float) (r - 200)); set (ids::peqOn[b], 1.0f); }
                             else if (r == 100) set (ids::peqOn[b], get (ids::peqOn[b]) > 0.5f ? 0.0f : 1.0f);
                             else if (r == 101)
                                 for (auto* id : { ids::peqType[b], ids::peqFreq[b], ids::peqGain[b], ids::peqQ[b], ids::peqSlope[b],
-                                                  ids::peqDyn[b], ids::peqThr[b], ids::peqRange[b], ids::peqOn[b] })
+                                                  ids::peqDyn[b], ids::peqThr[b], ids::peqRange[b], ids::peqFollow[b], ids::peqOn[b] })
                                     if (auto* p = ap->getParameter (id))
                                     { p->beginChangeGesture(); p->setValueNotifyingHost (p->getDefaultValue()); p->endChangeGesture(); }
                         });
@@ -1209,6 +1219,8 @@ void PeqBandChip::tick()
     if (ParametricEQ::isCut (type)) t << " " << 12 * (1 + juce::roundToInt (apvts.getRawParameterValue (ids::peqSlope[band])->load()));
     if (ParametricEQ::canBeDynamic (type) && apvts.getRawParameterValue (ids::peqDyn[band])->load() > 0.5f)
         t << (apvts.getRawParameterValue (ids::peqSc[band])->load() > 0.5f ? " DYN SC" : " DYN");   // SC : réagit au sidechain
+    if (const int f = juce::roundToInt (apvts.getRawParameterValue (ids::peqFollow[band])->load()); f > 0)
+        t << " " << onirique::followNames()[f].toUpperCase().removeCharacters (" ");                 // FOLLOW : F0, H2…
     bool changed = t != shownType;
     shownType = t;
     changed |= ui::approach (lit, on ? 1.0f : 0.0f, 0.2f);
@@ -1966,7 +1978,12 @@ BandPanel::BandPanel (juce::AudioProcessorValueTreeState& s) : apvts (s)
         x.sc->setTooltip (n + " sidechain (dynamic mode): INT = the band reacts to its own signal; EXT = to the plugin's sidechain input "
                           "(choose the source in your DAW). SC lights up when a sidechain signal arrives.");
         x.sc->isLive = [this] { return sidechainLive && sidechainLive(); };
-        for (juce::Component* c : std::initializer_list<juce::Component*> { x.freq.get(), x.gain.get(), x.q.get(), x.thr.get(), x.range.get(), x.sc.get(), &x.power, &x.dyn })
+        x.follow = std::make_unique<FollowSwitch> (apvts, ids::peqFollow[b]);
+        x.follow->setTooltip (n + " FOLLOW: the band follows the sung note instead of staying on FREQ. F0 = the fundamental, F0 / 2 = an "
+                              "octave below (a low cut that stays under the voice), H2...H8 = its harmonics. The gain only applies while "
+                              "the voice sings a note. With SC on EXT, it follows the voice coming into the sidechain.");
+        x.follow->voiceHz = [this, b] { return voiceHz ? voiceHz (apvts.getRawParameterValue (ids::peqSc[b])->load() > 0.5f) : 0.0f; };
+        for (juce::Component* c : std::initializer_list<juce::Component*> { x.freq.get(), x.gain.get(), x.q.get(), x.thr.get(), x.range.get(), x.sc.get(), x.follow.get(), &x.power, &x.dyn })
             addChildComponent (c);
     }
     setBufferedToImage (true);   // l'analyseur dessous bouge à chaque image : le panneau (ombre comprise) reste une image prête
@@ -1988,7 +2005,7 @@ void BandPanel::setBand (int b)
     {
         auto& x = *sets[(size_t) i];
         const bool v = i == band;
-        for (juce::Component* c : std::initializer_list<juce::Component*> { x.freq.get(), x.gain.get(), x.q.get(), x.thr.get(), x.range.get(), x.sc.get(), &x.power, &x.dyn })
+        for (juce::Component* c : std::initializer_list<juce::Component*> { x.freq.get(), x.gain.get(), x.q.get(), x.thr.get(), x.range.get(), x.sc.get(), x.follow.get(), &x.power, &x.dyn })
             c->setVisible (v);
     }
     shownType = shownSlope = -1;
@@ -2059,6 +2076,8 @@ void BandPanel::resized()
         x.thr->setBounds (rr.removeFromTop (rowH * 0.85f).toNearestInt());
         rr.removeFromTop (8.0f * u);
         x.range->setBounds (rr.removeFromTop (rowH * 0.85f).toNearestInt());
+        // FOLLOW : sous le sidechain (ou la pente), à gauche
+        x.follow->setBounds (zSlope.translated (0.0f, rowH + 6.0f * u).withHeight (rowH * 0.85f).toNearestInt());
     }
 }
 
@@ -2084,7 +2103,9 @@ void BandPanel::tick()
     }
     if (! isVisible()) return;
     auto& x = *sets[(size_t) band];
-    x.freq->tick(); x.gain->tick(); x.q->tick(); x.thr->tick(); x.range->tick(); x.sc->tick(); x.power.tick(); x.dyn.tick();
+    x.freq->tick(); x.gain->tick(); x.q->tick(); x.thr->tick(); x.range->tick(); x.sc->tick(); x.follow->tick(); x.power.tick(); x.dyn.tick();
+    const bool following = juce::roundToInt (get (ids::peqFollow[band])) > 0;
+    x.freq->setAlpha (following ? 0.35f : 1.0f);   // FOLLOW : la voix choisit la fréquence
     const int type = juce::roundToInt (get (ids::peqType[band])), slope = juce::roundToInt (get (ids::peqSlope[band]));
     const bool can = ParametricEQ::canBeDynamic (type), dyn = can && get (ids::peqDyn[band]) > 0.5f;
     x.gain->setAlpha (ParametricEQ::hasGain (type) ? 1.0f : 0.3f);
@@ -2093,9 +2114,10 @@ void BandPanel::tick()
     x.dyn.setAlpha (can ? 1.0f : 0.35f);
     x.thr->setAlpha (dyn ? 1.0f : 0.35f);
     x.range->setAlpha (dyn ? 1.0f : 0.35f);
-    x.sc->setAlpha (dyn ? 1.0f : 0.35f);
-    x.sc->setVisible (! ParametricEQ::isCut (type));   // sa place est celle de la pente des coupes   // le sidechain pilote le mode dynamique : actif avec lui
-    x.sc->setEnabled (dyn);
+    // le sidechain pilote le mode dynamique, et FOLLOW (la voix suivie : l'entrée, ou celle du sidechain) : actif avec eux
+    x.sc->setAlpha (dyn || following ? 1.0f : 0.35f);
+    x.sc->setVisible (! ParametricEQ::isCut (type));   // sa place est celle de la pente des coupes
+    x.sc->setEnabled (dyn || following);
     if (type != shownType || slope != shownSlope) { shownType = type; shownSlope = slope; repaint(); }
 }
 
@@ -2370,6 +2392,7 @@ EqFullView::EqFullView (OniriqueEQAudioProcessor& p) : analyzer (p, true), proce
     panel.onBand = [this] (int b) { selectBand (b); if (onSelect) onSelect (b); };
     panel.onClose = [this] { panel.setOpen (false); };
     panel.sidechainLive = [this] { return processor.sidechainLive.load (std::memory_order_relaxed); };
+    panel.voiceHz = [this] (bool sc) { return processor.isVoiced (sc) ? processor.getVoiceHz (sc) : 0.0f; };
     analyzer.onSelect = [this] (int b) { selectBand (b); panel.setOpen (true); if (onSelect) onSelect (b); };
     analyzer.onBackgroundClick = [this] { panel.setOpen (false); };
     selectBand (analyzer.getSelected());
@@ -2636,5 +2659,84 @@ void ScSwitch::paint (juce::Graphics& g)
         g.setColour (ui::haze.interpolatedWith (juce::Colours::white, lit));
         g.setFont (ui::fitFont (ui::Face::mono, seg.getHeight() * 0.5f, t.getWidth() - 6.0f * u, names[i], true, 0.12f));
         g.drawText (names[i], t, juce::Justification::centred, false);
+    }
+}
+
+//==============================================================================
+// FOLLOW d'une bande : OFF, F0 / 2, F0, H2 … H8
+FollowSwitch::FollowSwitch (juce::AudioProcessorValueTreeState& s, const juce::String& paramId)
+{
+    param = s.getParameter (paramId);
+    if (param != nullptr)
+        attachment = std::make_unique<juce::ParameterAttachment> (*param, [this] (float v) { choice = juce::roundToInt (v); repaint(); }, nullptr);
+    if (attachment != nullptr) attachment->sendInitialUpdate();
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+juce::String FollowSwitch::noteName (float hz)
+{
+    if (hz <= 0.0f) return {};
+    static const char* names[12] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    const int midi = juce::roundToInt (69.0f + 12.0f * std::log2 (hz / 440.0f));
+    return juce::String (names[((midi % 12) + 12) % 12]) + juce::String (midi / 12 - 1);
+}
+
+void FollowSwitch::tick()
+{
+    bool changed = ui::approach (lit, choice > 0 ? 1.0f : 0.0f, 0.22f);
+    const auto note = choice > 0 && voiceHz ? noteName (voiceHz()) : juce::String();
+    if (note != shownNote) { shownNote = note; changed = true; }
+    if (changed) repaint();
+}
+
+void FollowSwitch::mouseDown (const juce::MouseEvent&)
+{
+    if (attachment == nullptr) return;
+    juce::PopupMenu m;
+    m.setLookAndFeel (&getLookAndFeel());
+    for (int k = 0; k < onirique::followNames().size(); ++k)
+        m.addItem (k + 1, k == 0 ? juce::String ("Off (stay on FREQ)") : onirique::followNames()[k], true, k == choice);
+    juce::Component::SafePointer<FollowSwitch> self (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this)
+                         .withParentComponent (findParentComponentOfClass<juce::AudioProcessorEditor>()),
+                     [self] (int r) { if (self != nullptr && r > 0 && self->attachment != nullptr) self->attachment->setValueAsCompleteGesture ((float) (r - 1)); });
+}
+
+void FollowSwitch::paint (juce::Graphics& g)
+{
+    const auto b = getLocalBounds().toFloat();
+    const float u = b.getHeight() / 36.0f;
+    const auto r = b.reduced (2.0f * u);
+    juce::Path shape;
+    shape.addRoundedRectangle (r, r.getHeight() * 0.5f);
+    g.setColour (juce::Colours::black.withAlpha (hover ? 0.38f : 0.45f));
+    g.fillPath (shape);
+    g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.06f), 0.0f, r.getY(), juce::Colours::white.withAlpha (0.015f), 0.0f, r.getBottom(), false));
+    g.fillPath (shape);
+    if (lit > 0.001f)
+    {
+        // en marche : la braise sous le choix
+        g.setGradientFill (juce::ColourGradient (ui::ember.withAlpha (0.45f * lit), 0.0f, r.getY(), onirique::look::emberDeep.withAlpha (0.5f * lit), 0.0f, r.getBottom(), false));
+        g.fillPath (shape);
+    }
+    g.setColour (ui::line.interpolatedWith (onirique::look::emberLit.withAlpha (0.55f), juce::jmax (lit * 0.8f, hover ? 0.4f : 0.0f)));
+    g.strokePath (shape, juce::PathStrokeType (std::max (1.0f, 1.4f * u)));
+
+    // « FOLLOW » à gauche, le choix au centre, la note entendue à droite
+    auto t = r.reduced (10.0f * u, 0.0f);
+    const auto label = t.removeFromLeft (t.getWidth() * 0.46f);
+    g.setColour (ui::haze.interpolatedWith (ui::bone, lit));
+    g.setFont (ui::fitFont (ui::Face::mono, r.getHeight() * 0.42f, label.getWidth(), "FOLLOW", true, 0.12f));
+    g.drawText ("FOLLOW", label, juce::Justification::centredLeft, false);
+    const juce::String what = choice == 0 ? juce::String ("OFF") : onirique::followNames()[choice].toUpperCase().removeCharacters (" ");
+    const auto noteR = shownNote.isNotEmpty() ? t.removeFromRight (t.getWidth() * 0.42f) : juce::Rectangle<float>();
+    g.setColour (choice > 0 ? juce::Colours::white : ui::haze);
+    g.setFont (ui::fitFont (ui::Face::mono, r.getHeight() * 0.46f, t.getWidth(), what, true, 0.1f));
+    g.drawText (what, t, juce::Justification::centred, false);
+    if (shownNote.isNotEmpty())
+    {
+        g.setColour (ui::ember);
+        g.setFont (ui::fitFont (ui::Face::mono, r.getHeight() * 0.40f, noteR.getWidth(), shownNote, true, 0.06f));
+        g.drawText (shownNote, noteR, juce::Justification::centredRight, false);
     }
 }

@@ -44,6 +44,7 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
     std::atomic<float>* pRange[8] {};   // RANGE des bandes dynamiques
+    std::atomic<float>* pFollow[8] {};  // FOLLOW : la bande suit la fondamentale de la voix
 
     // ---- les autres ONIRIQUE EQ de la session (fenêtre INSTANCES)
     juce::SharedResourcePointer<onirique::EqInstances> instances;
@@ -67,6 +68,9 @@ public:
 
     // lus par l'interface
     float getPeqBandGainDb (int b) const noexcept { return engine.getBandGainDb (b); }
+    float getPeqBandFreq (int b) const noexcept { return engine.getBandFreq (b); }          // FOLLOW : là où est la bande
+    float getVoiceHz (bool sc) const noexcept { return engine.getVoiceHz (sc); }             // la note chantée
+    bool isVoiced (bool sc) const noexcept { return engine.isVoiced (sc); }
     int getPhaseMode() const noexcept { return modeNow.load (std::memory_order_relaxed); }      // mode qui tourne
     int getFirTaps() const noexcept { return tapsNow.load (std::memory_order_relaxed); }
     float consumeOutputLevel (int c) noexcept { return outLevel[juce::jlimit (0, 1, c)].exchange (0.0f); }
