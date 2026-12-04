@@ -500,6 +500,8 @@ void KnobComponent::tick()
     const float target = (float) slider.valueToProportionOfLength (slider.getValue());
     bool changed = ui::approach (shown, target, 0.30f);
     if (activity) changed |= ui::approach (act, activity() > 0.5f ? 1.0f : 0.0f, 0.3f);
+    if (valueOverride)
+        if (const auto t = valueOverride(); t != shownOverride) { shownOverride = t; repaint (valueArea.getSmallestIntegerContainer().expanded (2)); }
     changed |= ui::approach (glow, dragging ? 1.0f : (hovering ? 0.6f : 0.0f), 0.18f);
     if (changed)
     {
@@ -587,7 +589,7 @@ void KnobComponent::paint (juce::Graphics& g)
     g.drawText (title, nameR, (layout == Layout::textRight || layout == Layout::horizontal) ? juce::Justification::centredLeft
                                                                                            : juce::Justification::centred, false);
 
-    drawValuePill (g, valueArea, slider.getTextFromValue (slider.getValue()), glow, u);
+    drawValuePill (g, valueArea, shownOverride.isNotEmpty() ? shownOverride : slider.getTextFromValue (slider.getValue()), glow, u);
 }
 
 //==============================================================================
@@ -801,6 +803,7 @@ SpectrumAnalyzer::SpectrumAnalyzer (OniriqueEQAudioProcessor& p, bool fullScreen
     bubble.onRemoved = [this] { if (onBackgroundClick) onBackgroundClick(); };
     bubble.xOfHz = [this] (float hz) { return xOf (hz); };
     bubble.hzOfX = [this] (float x) { return hzOf (x); };
+    bubble.liveHz = [this] (int b) { return band (b).freq; };   // FOLLOW : la fréquence suivie, pas FREQ
     bubble.onResize = [this] { placeBubble(); };
     window.resize ((size_t) kN);
     double sum = 0.0;
@@ -2033,7 +2036,7 @@ void BandBubble::tick()
 {
     const int type = juce::roundToInt (get (ids::peqType[band]));
     juce::String t;
-    t << get (ids::peqOn[band]) << "|" << type << "|" << get (ids::peqFreq[band]) << "|" << get (ids::peqGain[band]) << "|"
+    t << get (ids::peqOn[band]) << "|" << type << "|" << hzText (shownHz()) << "|" << get (ids::peqGain[band]) << "|"
       << get (ids::peqQ[band]) << "|" << get (ids::peqSlope[band]) << "|" << (listening ? 1 : 0);
     if (t != shownText) { shownText = t; resized(); repaint(); if (onResize) onResize(); }
 }
@@ -2084,7 +2087,7 @@ void BandBubble::paint (juce::Graphics& g)
     g.drawText ("B" + juce::String (band + 1) + juce::String::fromUTF8 (" · ") + kBubbleTypes[type], zType, juce::Justification::centredLeft, false);
     g.setFont (cssFont (ui::Face::mono, 11.0f * u, 0.12f));
     g.setColour (juce::Colours::white);
-    g.drawText (hzText (get (ids::peqFreq[band])), zFreq, juce::Justification::centredLeft, false);
+    g.drawText (hzText (shownHz()), zFreq, juce::Justification::centredLeft, false);
     g.setColour (onirique::look::emberPink);
     g.drawText (valueText(), zValue, juce::Justification::centredLeft, false);
     if (ParametricEQ::isCut (type))
@@ -2239,6 +2242,14 @@ BandPanel::BandPanel (juce::AudioProcessorValueTreeState& s) : apvts (s)
                               "choose, or use the mouse wheel. The gain is always applied, like a fixed band; switch DYN on to have it act "
                               "only when that note pokes out (THR / RANGE). With SC on EXT, it follows the voice coming into the sidechain.");
         x.follow->voiceHz = [this, b] { return voiceHz ? voiceHz (apvts.getRawParameterValue (ids::peqSc[b])->load() > 0.5f) : 0.0f; };
+        // FOLLOW : sous FREQ, la fréquence où la voix a mené la bande
+        x.freq->valueOverride = [this, b]() -> juce::String
+        {
+            if (! bandHz || juce::roundToInt (apvts.getRawParameterValue (ids::peqFollow[b])->load()) == 0) return {};
+            auto* p = apvts.getParameter (ids::peqFreq[b]);
+            const float hz = juce::jlimit (20.0f, 20000.0f, bandHz (b));
+            return p != nullptr ? p->getText (p->convertTo0to1 (hz), 32) : juce::String();
+        };
         for (juce::Component* c : std::initializer_list<juce::Component*> { x.freq.get(), x.gain.get(), x.q.get(), x.thr.get(), x.range.get(), x.sc.get(), x.follow.get(), &x.power, &x.dyn })
             addChildComponent (c);
     }
@@ -2666,6 +2677,7 @@ EqFullView::EqFullView (OniriqueEQAudioProcessor& p) : analyzer (p, true), proce
     panel.onClose = [this] { panel.setOpen (false); };
     panel.sidechainLive = [this] { return processor.sidechainLive.load (std::memory_order_relaxed); };
     panel.voiceHz = [this] (bool sc) { return processor.isVoiced (sc) ? processor.getVoiceHz (sc) : 0.0f; };
+    panel.bandHz = [this] (int b) { return processor.getPeqBandFreq (b); };
     analyzer.onSelect = [this] (int b) { selectBand (b); panel.setOpen (true); if (onSelect) onSelect (b); };
     analyzer.onBackgroundClick = [this] { panel.setOpen (false); };
     selectBand (analyzer.getSelected());

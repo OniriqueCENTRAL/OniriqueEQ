@@ -145,6 +145,8 @@ public:
     std::function<void (bool)> onFocusChange;
     // activité (ex. réduction en dB) : une LED braise s'allume à côté du nom quand elle dépasse 0.5
     std::function<float()> activity;
+    // un texte affiché à la place de la valeur réglée (vide : la valeur réglée), ex. la fréquence suivie en FOLLOW
+    std::function<juce::String()> valueOverride;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -156,6 +158,7 @@ public:
 private:
     void setFocus (bool hover, bool drag);
 
+    juce::String shownOverride;
     juce::RangedAudioParameter* param = nullptr;
     juce::Slider slider;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
@@ -283,6 +286,7 @@ public:
     std::function<void()> onResize;    // le texte a changé de largeur : l'analyseur replace la bulle
     float idealWidth() const;
     std::function<float (float)> xOfHz, hzOfX;
+    std::function<float (int band)> liveHz;   // la fréquence où est la bande (FOLLOW : là où la voix l'a menée)
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -298,6 +302,7 @@ private:
     enum Zone { none = -1, power, listen, close, slopeUp, slopeDown, typeMenu, dragFreq, dragGain, dragQ };
     Zone zoneAt (juce::Point<float>) const noexcept;
     float get (const juce::String& id) const { return apvts.getRawParameterValue (id)->load(); }
+    float shownHz() const { return liveHz ? liveHz (band) : get (onirique::ids::peqFreq[band]); }   // FOLLOW : la fréquence suivie
     void set (const juce::String& id, float v);
     float bubbleUnit() const { return getHeight() > 0 ? (float) getHeight() / 52.0f : unitHint; }   // 42 de barre + 10 de bosse
     juce::Path outline;   // la forme de la bulle du bas : verre arrondi, bosse douce au-dessus de la valeur
@@ -332,6 +337,7 @@ public:
     std::function<void()> onClose;        // x
     std::function<bool()> sidechainLive;   // un sidechain avec du signal arrive (le « SC » s'allume)
     std::function<float (bool sc)> voiceHz;   // la note chantée (Hz, 0 : pas de note) : l'entrée, ou le sidechain
+    std::function<float (int band)> bandHz;   // la fréquence où est la bande en ce moment (FOLLOW)
 
     void paint (juce::Graphics&) override;
     void resized() override;

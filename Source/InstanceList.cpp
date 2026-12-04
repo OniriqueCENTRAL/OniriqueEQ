@@ -112,6 +112,8 @@ void InstanceList::refresh()
             x.q = v (ids::peqQ[b]);
             x.slope = juce::roundToInt (v (ids::peqSlope[b]));
             x.dyn = v (ids::peqDyn[b]) > 0.5f;
+            x.follow = juce::roundToInt (v (ids::peqFollow[b]));
+            if (x.on && x.follow > 0) x.freq = p.getPeqBandFreq (b);   // FOLLOW : là où la voix a mené la bande
             row.live[(size_t) b] = x.dyn && ParametricEQ::canBeDynamic (x.type) ? p.getPeqBandGainDb (b) : x.gainDb;
         }
         // le spectre de sortie de cet EQ : ce qui est arrivé depuis la dernière image
