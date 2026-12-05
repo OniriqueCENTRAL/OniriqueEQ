@@ -109,6 +109,7 @@ OniriqueEQAudioProcessorEditor::OniriqueEQAudioProcessorEditor (OniriqueEQAudioP
             });
         });
     }
+    if (auto* f = std::getenv ("ONIRIQUE_FILM")) film = std::make_unique<onirique::film::Driver> (*this, juce::File (juce::String (f)));
    #endif
 
     startTimerHz (60);
@@ -117,6 +118,9 @@ OniriqueEQAudioProcessorEditor::OniriqueEQAudioProcessorEditor (OniriqueEQAudioP
 OniriqueEQAudioProcessorEditor::~OniriqueEQAudioProcessorEditor()
 {
     stopTimer();
+   #if ONIRIQUE_UI_TEST
+    film.reset();
+   #endif
     onirique::window::rememberOnThisComputer ("ONIRIQUE EQ", getWidth(), getHeight());
     tooltipWindow.setLookAndFeel (nullptr);
     setLookAndFeel (nullptr);

@@ -2,6 +2,9 @@
 
 #include "UIKit.h"
 #include "ui/OniriqueBar.h"
+#if ONIRIQUE_UI_TEST
+ #include "ui/OniriqueFilm.h"
+#endif
 
 // ONIRIQUE EQ : la barre du haut des plugins ONIRIQUE (le titre, les presets, IN, A/B, copier / coller, la licence, la
 // taille de la fenêtre), une ligne (ce que fait l'EQ, OUTPUT) puis l'EQ paramétrique de la VOCALBOX en grand.
@@ -38,6 +41,9 @@ private:
     juce::Image logo, logoGlow;   // le logo du titre et sa lueur, qui respire
     juce::Image backdropLayer;    // vidée au redimensionnement
     float layersScale = 0.0f;
+#if ONIRIQUE_UI_TEST
+    std::unique_ptr<onirique::film::Driver> film;   // vidéos des fiches (ONIRIQUE_FILM), essais locaux seulement
+#endif
     juce::Rectangle<float> signalRect;
     juce::Rectangle<float> lastStreak;   // impulsion de la ligne de signal à l'image précédente (zone à effacer)
     double clock = 0.0;
