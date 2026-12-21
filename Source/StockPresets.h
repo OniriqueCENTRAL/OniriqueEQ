@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Parameters.h"
+#include "Legacy.h"
 #include "ui/OniriquePresets.h"
 
 namespace onirique
@@ -16,7 +16,12 @@ enum Tags { vocal = 1, drums = 2, bass = 4, instruments = 8, mix = 16, mastering
 inline juce::StringArray tagNames() { return { "Vocal", "Drums", "Bass", "Instruments", "Mix", "Mastering", "Effects", "Clean-up" }; }
 
 /** Les réglages de session (latence, écoute) : un preset les laisse. */
-inline juce::StringArray notStored() { return { ids::bypass, ids::phaseMode, ids::peqListen, ids::peqListenBand }; }
+inline juce::StringArray notStored()
+{
+    juce::StringArray l { ids::bypass, ids::phaseMode, ids::peqListen, ids::peqListenBand, ids::global (gQuality), ids::global (gHqRender) };
+    for (int b = 0; b < 8; ++b) for (int f = 0; f < legacy::kLegacy; ++f) l.add (legacy::id (b, f));      // les réglages d'avant le remaster : un vieux preset est traduit
+    return l;
+}
 
 struct B { int type; float freq, gain, q; int slope = 1; bool dyn = false; float thr = -30.0f; };
 
@@ -50,6 +55,15 @@ inline PresetBank::Stock preset (const char* name, int tags, std::initializer_li
         s.values.push_back ({ ids::peqRange[i], b.dyn ? b.gain : -6.0f });
         ++i;
     }
+    return s;
+}
+
+/** Un preset des nouveaux modes : chaque bande donne ses champs, le reste garde sa valeur de départ. phase : 0 Zero Latency, 2 Linear. */
+using Fields = std::vector<std::pair<Field, float>>;
+inline PresetBank::Stock modern (const char* name, int tags, int phase, std::initializer_list<Fields> bands)
+{
+    PresetBank::Stock s { name, tags, {} }; s.values.push_back ({ ids::phaseMode, (float) phase }); int i = 0;
+    for (const auto& b : bands) { s.values.push_back ({ ids::band (i, fUsed), 1.0f }); for (const auto& [f, v] : b) s.values.push_back ({ ids::band (i, f), v }); ++i; }
     return s;
 }
 
@@ -97,6 +111,27 @@ inline std::vector<PresetBank::Stock> stockPresets()
                                                 { 5, 200.0f, 0.0f, 8.0f } }),
         preset ("Hum Remover 60 Hz", cleanup, { { 5, 60.0f, 0.0f, 8.0f }, { 5, 120.0f, 0.0f, 8.0f }, { 5, 180.0f, 0.0f, 8.0f },
                                                 { 5, 240.0f, 0.0f, 8.0f } }),
+
+        // les modes du remaster : spectral, suivi de note, split, saturation, sidechain
+        modern ("Spectral De-Ess", vocal | cleanup, 0, { { { fType, 3 }, { fFreq, 90 } },
+                                                         { { fFreq, 7200 }, { fQ, 0.6f }, { fDyn, 1 }, { fSpectral, 1 }, { fRange, -9 }, { fSpecThr, 8 } } }),
+        modern ("Vocal Resonance Tamer", vocal | cleanup, 0, { { { fFreq, 380 }, { fQ, 0.7f }, { fDyn, 1 }, { fSpectral, 1 }, { fRange, -5 }, { fSpecThr, 9 } },
+                                                               { { fFreq, 2800 }, { fQ, 0.4f }, { fDyn, 1 }, { fSpectral, 1 }, { fRange, -7 }, { fSpecThr, 8 } } }),
+        modern ("Vocal Follow The Note", vocal, 0, { { { fType, 3 }, { fFreq, 110 }, { fSlope, 24 }, { fTrack, 1 }, { fCents, -900 } },
+                                                     { { fFreq, 220 }, { fGain, 2 }, { fQ, 2 }, { fTrack, 1 } },
+                                                     { { fType, 2 }, { fFreq, 10000 }, { fGain, 2 } } }),
+        modern ("Drum Transient Snap", drums, 0, { { { fType, 2 }, { fFreq, 3000 }, { fGain, 4 }, { fLayer, 1 } },
+                                                   { { fFreq, 420 }, { fGain, -3 }, { fQ, 0.8f }, { fLayer, 2 } } }),
+        modern ("Drum Room Down", drums | cleanup, 0, { { { fType, 2 }, { fFreq, 2500 }, { fGain, -5 }, { fLayer, 2 } },
+                                                        { { fType, 1 }, { fFreq, 120 }, { fGain, 1.5f }, { fLayer, 1 } } }),
+        modern ("808 Warm Harmonics", bass, 0, { { { fFreq, 90 }, { fGain, 1.5f }, { fQ, 0.7f }, { fSat, 1 }, { fStyle, 0 }, { fDrive, 45 } },
+                                                 { { fFreq, 300 }, { fGain, -2 }, { fQ, 1 } } }),
+        modern ("Bass Tape Grit", bass | effects, 0, { { { fFreq, 750 }, { fGain, 1.5f }, { fQ, 0.6f }, { fSat, 1 }, { fStyle, 1 }, { fDrive, 60 } } }),
+        modern ("Low End Duck (Sidechain)", bass | mix, 0, { { { fFreq, 65 }, { fQ, 0.8f }, { fDyn, 1 }, { fRange, -6 }, { fScExt, 1 }, { fAttack, 20 }, { fRelease, 40 } } }),
+        modern ("Mix Harshness Tamer", mix | cleanup, 0, { { { fFreq, 3600 }, { fQ, 0.4f }, { fDyn, 1 }, { fSpectral, 1 }, { fRange, -4 }, { fSpecThr, 10 } } }),
+        modern ("Master Wide Air", mastering, 2, { { { fType, 3 }, { fFreq, 95 }, { fChannel, 4 } },
+                                                   { { fType, 2 }, { fFreq, 11000 }, { fGain, 1.5f }, { fChannel, 4 } },
+                                                   { { fFreq, 3200 }, { fGain, -0.6f }, { fQ, 0.6f }, { fChannel, 3 } } }),
     };
 }
 
@@ -114,7 +149,7 @@ inline void importOldUserPresets (const PresetBank& bank)
         {
             juce::ValueTree snapshot ("Snapshot");
             for (auto* p : xml->getChildWithTagNameIterator ("PARAM"))
-                if (const auto id = p->getStringAttribute ("id"); ! notStored().contains (id))
+                if (const auto id = p->getStringAttribute ("id"); id != ids::bypass && id != ids::phaseMode && id != ids::peqListen && id != ids::peqListenBand)
                     snapshot.setProperty (id, (float) p->getDoubleAttribute ("value"), nullptr);
 
             if (const auto out = snapshot.createXml())

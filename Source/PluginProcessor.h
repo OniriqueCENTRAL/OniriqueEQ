@@ -4,23 +4,21 @@
 #include <juce_dsp/juce_dsp.h>
 
 #include "License/LicenseGuard.h"
-#include "Parameters.h"
-#include "DSP/EqEngine.h"
-#include "DSP/SpectrumTap.h"
+#include "Legacy.h"
 #include "StockPresets.h"
 #include "Instances.h"
 #include "EditHistory.h"
 
 class OniriqueEQAudioProcessor : public juce::AudioProcessor,
-                                 private juce::AudioProcessorValueTreeState::Listener,
-                                 private juce::AsyncUpdater
+                                 private juce::AudioProcessorParameter::Listener,
+                                 private juce::Timer
 {
 public:
     OniriqueEQAudioProcessor();
     ~OniriqueEQAudioProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
-    void releaseResources() override { engine.release(); }
+    void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
@@ -44,8 +42,6 @@ public:
 
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
-    std::atomic<float>* pRange[8] {};   // RANGE des bandes dynamiques
-    std::atomic<float>* pFollow[8] {};  // FOLLOW : la bande suit la fondamentale de la voix
 
     // ---- les autres ONIRIQUE EQ de la session (fenêtre INSTANCES)
     juce::SharedResourcePointer<onirique::EqInstances> instances;
@@ -62,52 +58,58 @@ public:
     onirique::SpectrumTap shareTap;   // le spectre de sortie, pour la fenêtre INSTANCES d'un autre EQ
 
     juce::AudioProcessorValueTreeState apvts;
-    /** Les presets d'usine et ceux de l'utilisateur, la comparaison A/B : ce que montre la barre du haut. */
+    /** Les presets d'usine et ceux de l'utilisateur, la comparaison A/B. */
     onirique::PresetBank presets { apvts, "EQ", onirique::eqpresets::stockPresets(), onirique::eqpresets::tagNames(),
                                    onirique::eqpresets::notStored() };
-    onirique::SpectrumTap inputTap, outputTap;   // analyseur : entrée et sortie du plugin (mono)
     /** ANNULER / RÉTABLIR (gardé ici : fermer la fenêtre ne le perd pas). */
     onirique::EditHistory history { apvts };
 
-    // lus par l'interface
-    float getPeqBandGainDb (int b) const noexcept { return engine.getBandGainDb (b); }
-    float getPeqBandFreq (int b) const noexcept { return engine.getBandFreq (b); }          // FOLLOW : là où est la bande
-    float getVoiceHz (bool sc) const noexcept { return engine.getVoiceHz (sc); }             // la note chantée
-    bool isVoiced (bool sc) const noexcept { return engine.isVoiced (sc); }
-    int getPhaseMode() const noexcept { return modeNow.load (std::memory_order_relaxed); }      // mode qui tourne
-    int getFirTaps() const noexcept { return tapsNow.load (std::memory_order_relaxed); }
-    float consumeOutputLevel (int c) noexcept { return outLevel[juce::jlimit (0, 1, c)].exchange (0.0f); }
-
-    // écoute d'une bande : vraie seulement pendant qu'on tient une bande (casque armé ou non)
-    std::atomic<bool> peqListenHold { false };
-    // le DAW envoie un sidechain avec du signal (ces dernières secondes) : l'interface le montre à côté du bouton SIDECHAIN
+    // ---- pour l'interface (fil des messages)
+    juce::RangedAudioParameter* param (int band, int field) const noexcept { return bandParams[band][field]; }
+    juce::RangedAudioParameter* global (int g) const noexcept { return globalParams[g]; }
+    /** Tous les réglages tels que le moteur les lit (y compris une ancienne automation en cours). */
+    void read (onirique::EngineSettings&) const noexcept;
+    /** Le moteur qui sonne en ce moment. */
+    onirique::Engine& engine() noexcept { return *engines[shown]; }
+    void setMonitor (const onirique::Monitor& m) { { const juce::SpinLock::ScopedLockType sl (monitorLock); monitor = m; } }
+    onirique::Monitor getMonitor() const { const juce::SpinLock::ScopedLockType sl (monitorLock); return monitor; }
+    // le DAW envoie un sidechain avec du signal (ces dernières secondes)
     std::atomic<bool> sidechainLive { false };
 
 private:
-    onirique::EqEngine::Params readParams() const noexcept;
+    // un réglage a bougé : d'où vient-il ? (Legacy.h : une automation d'avant le remaster garde la main sur sa bande)
+    struct Place { bool legacy = false; int band = -1, field = -1; };
+    void parameterValueChanged (int index, float) override;
+    void parameterGestureChanged (int, bool) override {}
+    void timerCallback() override;
+    void forward();                  // les anciens réglages automatisés -> les nouveaux, pour l'écran et l'enregistrement
+    float legacyValue (int band, int field) const noexcept { return legacyParams[band][field]->convertFrom0to1 (legacyParams[band][field]->getValue()); }
 
-    std::atomic<float>* pPeq[8][8] {};   // on, type, freq, gain, q, pente, dynamique, seuil
-    std::atomic<float>* pSc[8] {};       // sidechain de chaque bande : INT / EXT
-    int scSilentSamples = 0;             // depuis quand le sidechain est muet (sidechainLive)
-    std::atomic<float> *pPower = nullptr, *pBypass = nullptr, *pOutput = nullptr, *pMode = nullptr,
-                       *pListen = nullptr, *pListenBand = nullptr;
+    juce::RangedAudioParameter *bandParams[onirique::kBands][onirique::kFields] {}, *globalParams[onirique::kGlobals] {}, *legacyParams[8][onirique::legacy::kLegacy] {};
+    std::atomic<float>*raw[onirique::kBands][onirique::kFields] {}, *rawGlobal[onirique::kGlobals] {}, *rawLegacy[8][onirique::legacy::kLegacy] {};
+    std::atomic<float> *pPower = nullptr, *pBypass = nullptr, *pOutput = nullptr, *pMode = nullptr;
+    std::vector<Place> places;
+    std::atomic<juce::uint64> legacyOwns[8] {};    // un bit par nouveau champ : l'ancien réglage le commande
+    std::atomic<juce::uint32> legacyMoved[8] {};   // un bit par ancien champ à recopier
+    std::atomic<bool> loading { false };
 
-    // le mode de phase change la latence : la chaîne est reconfigurée sur le thread de l'interface (audio suspendu le
-    // temps du changement), puis la nouvelle latence est annoncée au DAW
-    void parameterChanged (const juce::String&, float) override { triggerAsyncUpdate(); }
-    void handleAsyncUpdate() override;
+    // Changer ce qui fixe le retard prépare un second moteur à côté ; quand il est plein du même son, on passe de l'un à l'autre
+    // en fondu. Le son ne s'arrête jamais.
     void configure();
-    double currentRate = 0.0;
-    int currentBlock = 512;
+    onirique::EngineSettings settingsNow() const noexcept;
+    std::unique_ptr<onirique::Engine> engines[2];
+    int shown = 0; std::atomic<int> active { 0 }; std::atomic<bool> incoming { false }; std::atomic<juce::uint32> lastBlock { 0 };
+    int primed = 0, crossed = 0; juce::AudioBuffer<float> second;
+    onirique::EngineSettings live, kept[2];
 
-    onirique::EqEngine engine;
-    std::atomic<int> modeNow { 0 }, tapsNow { 0 };
+    mutable juce::SpinLock monitorLock; onirique::Monitor monitor;
+    double currentRate = 0.0;
+    int currentBlock = 512, scSilentSamples = 0;
     int instanceId = 0;
     juce::CriticalSection trackLock;
     juce::String trackName;
     juce::Colour trackColour;
     bool hasTrackColour = false;
-    std::atomic<float> outLevel[2] { { 0.0f }, { 0.0f } };
 
 public:
     /** Licence ONIRIQUE (acheté, essai, démo) : voir License/LicenseGuard.h. */

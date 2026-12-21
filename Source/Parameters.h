@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "Settings.h"
 
 namespace onirique
 {
@@ -62,6 +63,8 @@ inline const juce::StringArray& phaseModeNames()
     return n;
 }
 
+/*  LES RÉGLAGES D'AVANT LE REMASTER (« v1 ») restent tous là, avec leurs identifiants, leurs plages et leur ordre : un
+    projet, une automation ou un preset d'avant les retrouve. Ils sont traduits vers les nouveaux (Settings.h). */
 inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 {
     using namespace juce;
@@ -94,19 +97,9 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     float defQ[8] { 0.71f, 0.71f, 1.0f, 1.0f, 1.0f, 0.71f, 1.0f, 0.71f };
     float defGain[8] {};
     bool defOn[8] {};
-   #if ONIRIQUE_UI_TEST
-    // essais locaux uniquement : visuel de démo de la boutique (ONIRIQUE_UI_TEST=...demo) avec une vraie courbe au repos
-    // (preset Vocal Clarity) : l'outil de démo ramène chaque réglage à sa valeur par défaut
-    if (SystemStats::getEnvironmentVariable ("ONIRIQUE_UI_TEST", {}).contains ("demo"))
-    {
-        const int t[4] { 3, 0, 0, 2 };
-        const float f[4] { 80.0f, 250.0f, 3200.0f, 11000.0f }, g[4] { 0.0f, -2.5f, 2.0f, 3.0f }, q[4] { 0.71f, 1.2f, 0.8f, 0.71f };
-        for (int i = 0; i < 4; ++i) { defOn[i] = true; defType[i] = t[i]; defFreq[i] = f[i]; defGain[i] = g[i]; defQ[i] = q[i]; }
-    }
-   #endif
     for (int b = 0; b < 8; ++b)
     {
-        const String n = "Band " + String (b + 1) + " ";
+        const String n = "v1 Band " + String (b + 1) + " ";
         p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ids::peqOn[b], 1 }, n + "On", defOn[b]));
         p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ids::peqType[b], 1 }, n + "Type",
             StringArray { "Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch" }, defType[b]));
@@ -129,13 +122,14 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     }
     // ajoutés en dernier : l'ordre des réglages d'avant (automations, presets) ne bouge pas
     for (int b = 0; b < 8; ++b)
-        p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ids::peqSc[b], 1 }, "Band " + String (b + 1) + " Sidechain", false,
+        p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ids::peqSc[b], 1 }, "v1 Band " + String (b + 1) + " Sidechain", false,
             AudioParameterBoolAttributes().withStringFromValueFunction ([] (bool v, int) { return String (v ? "EXT" : "INT"); })));
     for (int b = 0; b < 8; ++b)
-        p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ids::peqRange[b], 1 }, "Band " + String (b + 1) + " Dynamic Range",
+        p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ids::peqRange[b], 1 }, "v1 Band " + String (b + 1) + " Dynamic Range",
             NormalisableRange<float> (-18.0f, 18.0f, 0.1f), -6.0f, Attr().withLabel ("dB").withStringFromValueFunction (dbText)));
     for (int b = 0; b < 8; ++b)
-        p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ids::peqFollow[b], 1 }, "Band " + String (b + 1) + " Follow", followNames(), 0));
+        p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ids::peqFollow[b], 1 }, "v1 Band " + String (b + 1) + " Follow", followNames(), 0));
+    addBands (p);
     return { p.begin(), p.end() };
 }
 

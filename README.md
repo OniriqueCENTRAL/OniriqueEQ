@@ -1,29 +1,18 @@
 # ONIRIQUE EQ
 
-EQ paramétrique 8 bandes : le même EQ que la VOCALBOX (algorithme, analyseur, bandes, écoute), en plugin à part.
-Pas d'EQ ANALOG ici : seulement le paramétrique.
+EQ 24 bandes sur un seul graphe. Chaque bande peut être fixe, dynamique, spectrale, suivre la note chantée, saturer, et ne
+toucher que les transitoires ou le corps du son, en stéréo, Mid, Side, gauche ou droite.
 
-Trois traitements au choix (menu déroulant en haut de l'EQ), affichés en direct dans la pastille à côté du titre :
+- Formes : Bell, Low / High Shelf, Low / High Cut, Notch, Band Pass, Tilt Shelf, Flat Tilt, All Pass ; 6 à 96 dB/oct et mur.
+- Dynamique : Range, seuil automatique ou fixe, Attack, Release, sidechain interne ou externe, zone d'écoute libre.
+- Spectral : seules les résonances qui dépassent sont baissées (2048 échantillons de retard).
+- Split : transitoires / corps, réglage par type de son (2048 échantillons de retard).
+- Suivi de note : harmoniques 1 à 16, décalage, gamme, zone, réponse Precise ou Live.
+- Saturation : Warm, Tape, Soft, Crush, avant ou après la bande, Drive, 2x, Compansion ; HQ suréchantillonné.
+- Traitement : Zero Latency, Natural Phase, Linear Phase (cinq qualités).
 
-- **Zero Latency** : filtres IIR "appariés à l'analogique" (méthode de Vicanek), double précision, aucune latence.
-- **Natural Phase** : filtre FIR à phase minimale (16384 coefficients à 44.1 / 48 kHz), calculé à partir de la réponse
-  analogique exacte des bandes : amplitude analogique jusqu'à Nyquist (aucun resserrement dans l'extrême aigu) et la phase
-  d'un EQ analogique. Aucune latence.
-- **Linear Phase** : filtre FIR à phase nulle (32768 coefficients à 44.1 / 48 kHz, fenêtre de Tukey) : aucun déphasage.
-  Latence 16384 échantillons (341 ms à 48 kHz), compensée par le DAW. Le fond d'un notch très étroit dans le grave
-  (ex. 60 Hz, Q 8) s'arrête vers -20 dB : limite de toute phase linéaire de longueur finie (Zero Latency / Natural Phase
-  descendent bien plus bas).
-
-Les tailles des FIR doublent à 88.2 / 96 kHz (même résolution en Hz). Les bandes DYNAMIQUES restent en IIR dans les modes
-FIR (leur gain bouge à chaque instant), après le FIR. Chaque réglage fabrique un nouveau FIR sur un thread à part, appliqué en
-fondu de 50 ms (juce::dsp::Convolution, partitions non uniformes, sans latence ajoutée).
-
-Réglage d'une bande : bulle au-dessus de son point (marche, fréquence, Q / gain, pente, écoute au casque, retirer) et panneau
-flottant en bas de l'analyseur (type, pente, FREQ / GAIN / Q, bande précédente / suivante, DYN + seuil).
-
-Types : bell, low shelf, high shelf, notch, low cut / high cut 12-24-36-48 dB/oct, mode DYNAMIQUE par bande, écoute d'une
-bande (casque : maintenir le point de la bande), OUTPUT, BYPASS (signal direct aligné sur la latence), presets d'usine +
-utilisateur (%APPDATA%/Onirique/EQ/Presets, *.oeqpreset), licence ONIRIQUE (identifiant `onirique-eq`).
+Les projets faits avant le remaster se rouvrent avec le même son : les anciens réglages (« v1 », Source/Parameters.h) restent
+tous là et pilotent les bandes 1 à 8 (Source/Legacy.h). Ne jamais retirer ni renuméroter ces paramètres.
 
 ## Générer le .vst3 (Windows)
 Prérequis : Visual Studio Build Tools 2022 (charge C++), CMake, Git.
@@ -39,14 +28,15 @@ Sans Mac : chaque envoi sur main lance `.github/workflows/build.yml`, qui compil
 puis publie la version dans ONIRIQUE CENTRAL (site et application). Le message du commit devient la note de version.
 
 ## Fichiers
-- Source/DSP/ParametricEQ.h : les 8 bandes IIR (identique à la VOCALBOX)
-- Source/DSP/EqAnalog.h     : réponse analogique exacte des bandes (base des FIR et de leur courbe)
-- Source/DSP/FirEQ.h        : fabrication des FIR (phase minimale par le cepstre, phase linéaire) et convolution
-- Source/DSP/EqEngine.h     : chemin audio (mode, écoute, EQ ON / BYPASS, OUTPUT)
-- Source/UIKit.*            : interface reprise de la VOCALBOX (analyseur, bandes, presets, style) + menu du traitement
-- Source/PluginEditor.*     : fenêtre (en-tête, EQ), redimensionnable, taille mémorisée
-- Source/FactoryPresets.inc : presets d'usine
-- License/                  : licence ONIRIQUE (vérification, pastille, page d'activation)
+- Source/Settings.h     : les réglages (une bande, les réglages communs) et leurs identifiants
+- Source/Legacy.h       : d'avant le remaster à maintenant
+- Source/Engine/        : le moteur (Shapes, Band, Layers pour le spectral et le split, Pitch, Saturation, Linear, Engine)
+- Source/DSP/           : le moteur d'avant, dont les bandes d'origine servent encore aux anciens projets
+- Source/ui/            : View (graphe et gestes), Panels (en-tête, fiche), Menus, Glass (verre, licence), Credits (page du logo)
+- Source/StockPresets.h : presets d'usine
+- License/              : licence ONIRIQUE (vérification)
 
-Captures locales sans la page d'activation : compiler avec `/DONIRIQUE_UI_TEST=1` (jamais dans les versions publiées)
-et lancer avec la variable d'environnement `ONIRIQUE_UI_TEST=nolicense`.
+## Essais
+- EngineBench : chaque mode du moteur, mesuré
+- EqHost      : golden / verify (anciens projets), vie (sauvegarde, changements en lecture, formats, vraie voix), load
+- EqShots     : captures de la fenêtre, gestes au hasard (fuzzN), images par seconde (fps)

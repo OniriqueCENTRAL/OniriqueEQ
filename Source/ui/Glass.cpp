@@ -1,0 +1,105 @@
+#include "View.h"
+
+/*  LE VERRE des petites fenêtres. Ce qu'il y a derrière est repeint en petit (une demi-taille suffit : on le floute), puis :
+    au centre un flou profond, vers l'arête un flou léger et une loupe qui tire l'image du dehors, comme l'épaisseur d'un verre
+    bombé. Par-dessus, une teinte sombre pour lire les textes, et la lumière sur l'arête. */
+namespace onirique::view
+{
+static constexpr float kHalf = 0.5f;
+
+/** Repeint ce qui se trouve derrière `need`. depth 0 : le graphe ; 1 : avec l'en-tête et la fiche ; 2 et plus : avec les menus ouverts avant. */
+const juce::Image& View::behind (Rect need, int depth)
+{
+    if ((int) backs.size() <= depth) backs.resize ((size_t) depth + 1); auto& b = backs[(size_t) depth]; const int w = juce::jmax (1, (int) std::ceil (at.w * kHalf)), h = juce::jmax (1, (int) std::ceil (at.h * kHalf));
+    if (b.image.getWidth() != w || b.image.getHeight() != h) { b.image = juce::Image (juce::Image::RGB, w, h, true, juce::SoftwareImageType()); b.done.clear(); }
+    need = need.getIntersection ({ 0, 0, at.w, at.h }); for (auto& r : b.done) if (r.contains (need)) return b.image;
+    const auto area = (need * kHalf).getSmallestIntegerContainer(); G g (b.image); g.reduceClipRegion (area); g.addTransform (juce::AffineTransform::scale (kHalf));
+    const float was = dt; const auto count = zones.size(); const int pop = popAt; mirrored = true; dt = 0;
+    paintGraph (g); if (depth > 0) { paintFocus (g); paintHeader (g); paintCard (g); } if (depth > 1) paintPops (g, depth - 1);
+    mirrored = false; dt = was; zones.resize (count); popAt = pop; b.done.push_back (need); return b.image;
+}
+
+/** Trois moyennes glissantes : un flou presque gaussien, en temps constant par pixel. */
+static void soften (std::vector<float>& v, int w, int h, int radius, int passes)
+{
+    if (radius < 1 || w < 2 || h < 2) return; std::vector<float> line; const float k = 1.0f / (float) (2 * radius + 1);
+    auto run = [&] (float* p, int n, int stride)
+    {
+        line.resize ((size_t) n * 3); for (int i = 0; i < n; ++i) for (int c = 0; c < 3; ++c) line[(size_t) (i * 3 + c)] = p[i * stride + c];
+        for (int c = 0; c < 3; ++c) { auto at = [&] (int i) { return line[(size_t) (juce::jlimit (0, n - 1, i) * 3 + c)]; }; float sum = 0; for (int i = -radius; i <= radius; ++i) sum += at (i); for (int i = 0; i < n; ++i) { p[i * stride + c] = sum * k; sum += at (i + radius + 1) - at (i - radius); } }
+    };
+    for (int q = 0; q < passes; ++q) { for (int y = 0; y < h; ++y) run (v.data() + y * w * 3, w, 3); for (int x = 0; x < w; ++x) run (v.data() + x * 3, h, w * 3); }
+}
+
+void View::glass (G& g, Rect r, float radius, Colour tint, float colour, int depth, float dark)
+{
+    const auto night = hex (0x090a0f);
+    if (mirrored) { fill (g, r, radius, linear (r, 180, { { 0, mix (night, tint, 0.30f * colour).withAlpha (0.88f) }, { 1, night.withAlpha (0.90f) } })); return; }
+    // Ce verre a-t-il déjà été fait il y a une ou deux images ? Derrière un tel flou, le refaire à chaque fois ne se voit pas :
+    // une seule vitre est refaite par image, la plus ancienne, et la fenêtre garde ses 60 images par seconde.
+    const int life = depth > 0 ? 4 : 2; Pane* pane = nullptr; int oldest = 0; for (auto& q : panes) if (q.depth == depth && q.r == r) pane = &q;
+    if (pane == nullptr) { panes.erase (std::remove_if (panes.begin(), panes.end(), [this] (const Pane& q) { return frames - q.seen > 8; }), panes.end()); panes.push_back ({}); pane = &panes.back(); pane->r = r; pane->depth = depth; }
+    for (auto& q : panes) if (&q != pane && frames - q.seen < 2) oldest = juce::jmax (oldest, frames - q.made);
+    const int age = frames - pane->made; const bool turn = age >= life && age >= oldest && lastPane != frames; pane->seen = frames; if (pane->image.isNull() || turn || pane->tint != tint || std::abs (pane->colour - colour) > 0.01f || pane->dark != dark)
+    {
+    lastPane = frames; pane->made = frames; pane->tint = tint; pane->colour = colour; pane->dark = dark;
+    const float margin = 30; const auto& image = behind (r.expanded (margin), depth); const int W = image.getWidth(), H = image.getHeight();
+    // le morceau d'image utile, en deux flous : léger pour l'arête, profond pour le centre
+    const auto area = (r.expanded (margin) * kHalf).getSmallestIntegerContainer().getIntersection ({ 0, 0, W, H }); const int w = area.getWidth(), h = area.getHeight(); if (w < 4 || h < 4) return; const auto place = [] (juce::uint8* a) { return reinterpret_cast<juce::PixelRGB*> (a); };
+    near.resize ((size_t) (w * h * 3)); { juce::Image::BitmapData d (image, area.getX(), area.getY(), w, h); for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) { const auto& c = *place (d.getPixelPointer (x, y)); float* p2 = near.data() + (y * w + x) * 3; p2[0] = (float) c.getRed(); p2[1] = (float) c.getGreen(); p2[2] = (float) c.getBlue(); } }
+    soften (near, w, h, 1, 2); far = near; soften (far, w, h, 5, 3);
+    const int ow = juce::jmax (1, (int) std::ceil (r.getWidth() * kHalf)), oh = juce::jmax (1, (int) std::ceil (r.getHeight() * kHalf)); juce::Image out (juce::Image::RGB, ow, oh, false, juce::SoftwareImageType());
+    {
+        juce::Image::BitmapData d (out, 0, 0, ow, oh, juce::Image::BitmapData::writeOnly); const float hw = r.getWidth() / 2, hh = r.getHeight() / 2, thick = juce::jmin (22.0f, hh * 0.6f); const float tr = tint.getFloatRed() * 255, tg = tint.getFloatGreen() * 255, tb = tint.getFloatBlue() * 255;
+        for (int y = 0; y < oh; ++y) { const float v = ((float) y + 0.5f) / (float) oh, top = colour * (0.30f * std::pow (1 - v, 1.6f) + 0.05f); for (int x = 0; x < ow; ++x)
+        {
+            const float px = ((float) x + 0.5f) / kHalf - hw, py = ((float) y + 0.5f) / kHalf - hh; const float qx = std::abs (px) - (hw - radius), qy = std::abs (py) - (hh - radius), mx = juce::jmax (0.0f, qx), my = juce::jmax (0.0f, qy), len = std::sqrt (mx * mx + my * my), inside = radius - len - juce::jmin (0.0f, juce::jmax (qx, qy));
+            float nx = 0, ny = 0; if (len > 0.001f) { nx = mx / len; ny = my / len; } else if (qx > qy) nx = 1; else ny = 1; if (px < 0) nx = -nx; if (py < 0) ny = -ny;
+            const float t = juce::jlimit (0.0f, 1.0f, 1 - inside / thick), bend = t * t * t * 32; float sx = (r.getCentreX() + px + nx * bend) * kHalf - (float) area.getX() - 0.5f, sy = (r.getCentreY() + py + ny * bend) * kHalf - (float) area.getY() - 0.5f; sx = juce::jlimit (0.0f, (float) w - 1.01f, sx); sy = juce::jlimit (0.0f, (float) h - 1.01f, sy);
+            const int ix = (int) sx, iy = (int) sy; const float fx = sx - (float) ix, fy = sy - (float) iy; const auto take = [&] (const std::vector<float>& from, int c) { const float* a = from.data() + (iy * w + ix) * 3 + c; return (a[0] + fx * (a[3] - a[0])) * (1 - fy) + fy * (a[w * 3] + fx * (a[w * 3 + 3] - a[w * 3])); };
+            const float edge = juce::jmin (1.0f, t * 1.5f); float c[3]; for (int k = 0; k < 3; ++k) { const float a = take (far, k); c[k] = edge > 0 ? a + edge * (take (near, k) - a) : a; }
+            // plus vif, plus lumineux vers l'arête ; teinté par la bande vers le haut ; assombri au centre pour les textes
+            const float grey = 0.30f * c[0] + 0.59f * c[1] + 0.11f * c[2], keep = (1 - dark) + dark * 0.55f * t * t, lift = 1.35f + 0.75f * t;
+            const float base[3] { 9, 10, 15 }, tints[3] { tr, tg, tb }; juce::uint8 o[3]; for (int k = 0; k < 3; ++k) { float s2 = (grey + 1.45f * (c[k] - grey)) * lift; s2 = base[k] + keep * (s2 - base[k]); s2 += top * (tints[k] - s2) * 0.75f + 5.0f * t * t; o[k] = (juce::uint8) juce::jlimit (0.0f, 255.0f, s2); }
+            place (d.getPixelPointer (x, y))->setARGB (255, o[0], o[1], o[2]);
+        } }
+    }
+    pane->image = juce::NativeImageType().convert (out);
+    }
+    const auto& out = pane->image; const int ow = out.getWidth(), oh = out.getHeight();
+    const auto shape2 = rounded (r, radius); g.setFillType (juce::FillType (out, juce::AffineTransform::scale (r.getWidth() / (float) ow, r.getHeight() / (float) oh).translated (r.getX(), r.getY()))); g.setImageResamplingQuality (G::highResamplingQuality); g.fillPath (shape2);
+
+    // la lumière : un voile en haut, une arête vive en haut à gauche et en bas à droite, un filet intérieur
+    const Rect sheen (r.getX(), r.getY(), r.getWidth(), juce::jmin (r.getHeight(), 54.0f)); { G::ScopedSaveState hold (g); g.reduceClipRegion (shape2, {}); fill (g, sheen, 0, linear (sheen, 180, { { 0, white (0.075f) }, { 0.35f, white (0.025f) }, { 1, white (0) } })); g.setGradientFill (linear (r, 135, { { 0, white (0.16f) }, { 0.22f, white (0.03f) }, { 0.75f, white (0.015f) }, { 1, white (0.10f) } })); g.strokePath (rounded (r.reduced (1.6f), radius - 1.6f), juce::PathStrokeType (3.0f)); }
+    const auto rim = tint.interpolatedWith (Colours::white, 0.35f); const float a = 0.35f + 0.65f * colour; g.setGradientFill (linear (r, 135, { { 0, Colours::white.withAlpha (0.62f) }, { 0.16f, rim.withAlpha (0.55f * a) }, { 0.45f, rim.withAlpha (0.20f * a) }, { 0.80f, rim.withAlpha (0.22f * a) }, { 1, Colours::white.withAlpha (0.42f) } })); g.strokePath (rounded (r.reduced (0.5f), radius - 0.5f), juce::PathStrokeType (1.0f));
+}
+
+//==============================================================================
+//  L'ACTIVATION, dans le même verre
+void View::checkLicence()
+{
+    const auto was = licence.state; licence = p.license.status(); const bool ok = licence.state == license::State::licensed; if (ok && was != licence.state && licenceSeen) for (size_t i = 0; i < pops.size(); ++i) if (pops[i].kind == pLicence) { close (i); break; }
+    if (! licenceSeen && licence.state == license::State::unlicensed) { close(); open (pLicence, {}); } licenceSeen = true;
+}
+void View::paintLicencePill (G& g, float left, float right)
+{
+    const bool ok = licence.state == license::State::licensed, trial = licence.state == license::State::trial; const auto c = ok ? accent() : trial ? hex (ink::amber) : hex (0xff6b5e); const String t = ok ? String ("Activated") : trial ? juce::String::fromUTF8 ("Trial · ") + String (licence.daysLeft()) + (licence.daysLeft() == 1 ? " day" : " days") : licence.renewal ? String ("Renew license") : juce::String::fromUTF8 ("Demo · Activate");
+    const float w = width (t, 9, Weight::semibold) + 34; Rect r (left, 10.5f, w, 23); if (r.getRight() > right) r.setPosition (focus != 0 || focusLayer != 0 ? 194.0f : 170.0f, 40); const float h = hoverOf ("licence"), loud = ok ? 0.0f : 1.0f; g.setColour (hex (0x0d1016, 0.85f)); g.fillRoundedRectangle (r, 11.5f); g.setColour (c.withAlpha (0.05f + 0.13f * loud + 0.07f * h)); g.fillRoundedRectangle (r, 11.5f); ring (g, r, 11.5f, 1, mix (white (0.11f + 0.10f * h), c.withAlpha (0.8f), loud));
+    // l'étoile à quatre branches de la maison
+    const Pt m (r.getX() + 14.5f, r.getCentreY()); const float s2 = 4.6f, k = s2 * 0.22f; juce::Path star; star.startNewSubPath (m.x, m.y - s2); star.quadraticTo (m.x + k, m.y - k, m.x + s2, m.y); star.quadraticTo (m.x + k, m.y + k, m.x, m.y + s2); star.quadraticTo (m.x - k, m.y + k, m.x - s2, m.y); star.quadraticTo (m.x - k, m.y - k, m.x, m.y - s2); star.closeSubPath(); g.setColour (c.withAlpha (0.16f)); g.fillEllipse (box (m.x, m.y, 14, 14)); g.setColour (c.brighter (0.25f)); g.fillPath (star);
+    say (g, t, r.withTrimmedLeft (23).withTrimmedRight (11), 9, ink::text (0.66f + 0.3f * juce::jmax (h, loud)), J::centred, Weight::semibold); zone ("licence", r).onClick ([this] { if (showing (pLicence)) close(); else { close(); open (pLicence, {}); } });
+}
+void View::popLicence (G& g)
+{
+    veil ((size_t) popAt); g.setColour (hex (0x05060a, 0.55f)); g.fillRect (0.0f, 0.0f, at.w, at.h); const bool ok = licence.state == license::State::licensed, trial = licence.state == license::State::trial, late = ! ok && ! trial && licence.renewal; const auto c = ok ? accent() : trial ? hex (ink::amber) : hex (0xff6b5e); const float w = 500, h = 286; const Rect r = panel (g, "licencepanel", box (at.w / 2, at.h / 2, w, h), c, 22); const float x = r.getX() + 34, in = w - 68; auto Y = [&] (float d) { return r.getY() + d; };
+    g.setColour (c.withAlpha (0.12f)); g.fillEllipse (box (r.getRight() - 62, Y (60), 64, 64)); css::logo (g, box (r.getRight() - 62, Y (60), 42, 38), Colours::white);
+    say (g, ok ? "LICENSE" : trial ? "FREE TRIAL" : late ? "LICENSE TO RENEW" : "DEMO MODE", { x, Y (32), 250, 14 }, 9, c.brighter (0.2f), J::centredLeft, Weight::bold, 0.16f); const int days = licence.daysLeft(); say (g, ok ? String ("ONIRIQUE EQ is activated") : trial ? String (days) + (days == 1 ? " day left" : " days left") : late ? String ("Open ONIRIQUE CENTRAL") : String ("Activation required"), { x, Y (50), 340, 30 }, 21, Colours::white, J::centredLeft, Weight::bold);
+    const String who = licence.email.isNotEmpty() ? " on the account " + licence.email : String(); String body;
+    if (ok) body = "Activated on this computer" + who + ".\n\n" + (licence.expiresAt > 0 ? "Subscription license: ONIRIQUE CENTRAL renews it at each launch while the subscription runs.\n\n" : "") + "Your licenses and activated computers are managed in ONIRIQUE CENTRAL.";
+    else if (trial) body = "The trial is running" + who + ".\n\nEverything works in real time. Exports are replaced by white noise until the plugin is purchased.\n\nBuy it on onirique.store or in ONIRIQUE CENTRAL: it is recognised here within seconds.";
+    else if (late) body = "ONIRIQUE EQ is yours" + who + ", but its license has not been renewed for more than 90 days.\n\nOpen ONIRIQUE CENTRAL with an internet connection: it renews your licenses within seconds. Offline, a license stays valid for 90 days after each renewal.";
+    else body = "ONIRIQUE EQ is not activated on this computer.\n\nWithout a license it works in real time, but every export is replaced by white noise.\n\nOpen ONIRIQUE CENTRAL, sign in, then activate the plugin or start its free 7-day trial. It is recognised here within seconds.";
+    { juce::AttributedString s2; s2.setJustification (J::topLeft); s2.setLineSpacing (3); s2.append (body, font (11.2f, Weight::medium), ink::text (0.70f)); s2.draw (g, { x, Y (96), in, 124 }); }
+    const float y = r.getBottom() - 56; pill (g, "licOpen", { x, y, 178, 30 }, "Open ONIRIQUE CENTRAL", c, true, [] { license::core::openCentral(); }, 10.2f); pill (g, "licCheck", { x + 188, y, 100, 30 }, "Check again", c, false, [this] { p.license.refresh(); checkLicence(); }, 10.2f); pill (g, "licClose", { x + 298, y, ok || trial ? 84.0f : 134.0f, 30 }, ok || trial ? "Close" : "Continue in demo", c, false, [this] { close(); }, 10.2f);
+}
+} // namespace onirique::view

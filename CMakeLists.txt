@@ -57,11 +57,15 @@ juce_add_plugin(OniriqueEQ
 target_sources(OniriqueEQ PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
-    Source/UIKit.cpp
-    Source/InstanceList.cpp)
+    Source/ui/Css.cpp
+    Source/ui/Credits.cpp
+    Source/ui/View.cpp
+    Source/ui/Panels.cpp
+    Source/ui/Menus.cpp
+    Source/ui/Glass.cpp)
 
-# logo du site (sigil blanc), intégré au binaire
-juce_add_binary_data(OniriqueAssets SOURCES Resources/logo.png)
+# les caractères de l'interface (Inter), intégrés au binaire
+juce_add_binary_data(OniriqueAssets SOURCES Resources/Fonts/Inter-Medium.ttf Resources/Fonts/Inter-SemiBold.ttf Resources/Fonts/Inter-Bold.ttf Resources/Fonts/Inter-ExtraBold.ttf)
 
 target_include_directories(OniriqueEQ PRIVATE Source)
 
@@ -103,4 +107,34 @@ if(ONIRIQUE_TESTS)
         target_compile_options(EqBench PRIVATE /utf-8)
     endif()
     target_link_libraries(EqBench PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+
+    # le nouveau moteur : chaque mode mesuré
+    juce_add_console_app(EngineBench PRODUCT_NAME "EngineBench")
+    target_sources(EngineBench PRIVATE Tests/EngineBench.cpp)
+    target_include_directories(EngineBench PRIVATE Source)
+    target_compile_definitions(EngineBench PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    if(MSVC)
+        target_compile_options(EngineBench PRIVATE /utf-8 $<$<CONFIG:Release>:/O2>)
+    endif()
+    target_link_libraries(EngineBench PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+
+    # l'hôte d'essai : charge deux versions du vrai .vst3 et compare leur son
+    juce_add_console_app(EqHost PRODUCT_NAME "EqHost")
+    target_sources(EqHost PRIVATE Tests/EqHost.cpp)
+    target_compile_definitions(EqHost PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+    if(MSVC)
+        target_compile_options(EqHost PRIVATE /utf-8)
+    endif()
+    target_link_libraries(EqHost PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
+
+    # photographie la vraie fenêtre pendant que de la musique joue
+    juce_add_console_app(EqShots PRODUCT_NAME "EqShots")
+    target_sources(EqShots PRIVATE Tests/EqShots.cpp)
+    target_include_directories(EqShots PRIVATE Source $<TARGET_PROPERTY:OniriqueEQ,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(EqShots PRIVATE $<TARGET_PROPERTY:OniriqueEQ,COMPILE_DEFINITIONS>)
+    set_target_properties(EqShots PROPERTIES CXX_STANDARD 17)
+    if(MSVC)
+        target_compile_options(EqShots PRIVATE /utf-8)
+    endif()
+    target_link_libraries(EqShots PRIVATE OniriqueEQ)
 endif()

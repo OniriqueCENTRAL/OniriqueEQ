@@ -1,56 +1,31 @@
 #pragma once
 
-#include "UIKit.h"
-#include "ui/OniriqueBar.h"
-#if ONIRIQUE_UI_TEST
- #include "ui/OniriqueFilm.h"
-#endif
+#include "PluginProcessor.h"
+#include "ui/View.h"
+#include "ui/Credits.h"
 
-// ONIRIQUE EQ : la barre du haut des plugins ONIRIQUE (le titre, les presets, IN, A/B, copier / coller, la licence, la
-// taille de la fenêtre), une ligne (ce que fait l'EQ, OUTPUT) puis l'EQ paramétrique de la VOCALBOX en grand.
-class OniriqueEQAudioProcessorEditor : public juce::AudioProcessorEditor, private juce::Timer
+/*  LA FENÊTRE : le graphe de l'EQ (ui/View), la page ONIRIQUE qui s'ouvre en cliquant sur le logo (ui/Credits) et la licence.
+    La vue est dessinée à sa taille, puis agrandie d'un bloc par UI SCALE. */
+/** La poignée d'angle de la fenêtre, discrète. */
+struct WindowLook : juce::LookAndFeel_V4 { void drawCornerResizer (juce::Graphics& g, int w, int h, bool over, bool drag) override { g.setColour (juce::Colours::white.withAlpha (drag ? 0.5f : over ? 0.35f : 0.12f)); for (float k : { 4.0f, 8.0f }) g.drawLine ((float) w - k - 2, (float) h - 2, (float) w - 2, (float) h - k - 2, 1.0f); } };
+
+class OniriqueEQAudioProcessorEditor : public juce::AudioProcessorEditor
 {
 public:
     explicit OniriqueEQAudioProcessorEditor (OniriqueEQAudioProcessor&);
     ~OniriqueEQAudioProcessorEditor() override;
-
-    void paint (juce::Graphics&) override;
+    void paint (juce::Graphics& g) override { g.fillAll (juce::Colour (0xff0a0c11)); }
     void resized() override;
-    void mouseDown (const juce::MouseEvent&) override { eq.analyzer.closeBubble(); }   // clic dans le vide : la bulle se ferme
+    onirique::view::View& getView() { return view; }
+    void openCredits();
+    ui::Credits* creditsPage() { return credits.get(); }
+    void step (double seconds);
+    static constexpr int kMinW = 900, kMinH = 550, kMaxW = 1800, kMaxH = 1200;
 
 private:
-    void timerCallback() override;
-    float scale() const noexcept { return (float) getWidth() / onirique::ui::kEditorBaseW; }
-    float top() const noexcept;   // où commence l'ancien en-tête (en pixels) : son haut, vide, passe sous la barre
-    void paintBackdrop (juce::Graphics&);
-    void paintHeader (juce::Graphics&);
-    float titleWidth() const;
-    void paintTitle (juce::Graphics&, juce::Rectangle<float> area) const;   // le titre, dans la barre (en points)
-
-    OniriqueEQAudioProcessor& processor;
-    onirique::ui::FontScope fontScope;   // polices de la charte, le temps que l'interface est ouverte
-    OniriqueLookAndFeel lnf;
-    juce::TooltipWindow tooltipWindow { this, 600 };
-
-    DragValue outputV { processor.apvts, onirique::ids::output, "Output level (after the EQ): drag up/down, double-click = 0 dB." };
-    EqFullView eq { processor };
-    onirique::nuit::Bar bar;
-    int themeSeen = -1;   // la couleur de l'interface déjà dessinée (OniriqueTheme.h)
-
-    std::vector<Animated*> animated;
-    juce::Image logo, logoGlow;   // le logo du titre et sa lueur, qui respire
-    juce::Image backdropLayer;    // vidée au redimensionnement
-    float layersScale = 0.0f;
-#if ONIRIQUE_UI_TEST
-    std::unique_ptr<onirique::film::Driver> film;   // vidéos des fiches (ONIRIQUE_FILM), essais locaux seulement
-#endif
-    juce::Rectangle<float> signalRect;
-    juce::Rectangle<float> lastStreak;   // impulsion de la ligne de signal à l'image précédente (zone à effacer)
-    double clock = 0.0;
-    int frame = 0;
-    bool restoringSize = true;   // pendant la construction : ne pas écraser la taille mémorisée
-
-    std::unique_ptr<onirique::license::Overlay> licenseOverlay;
-
+    WindowLook windowLook;
+    void limits (float scale);
+    OniriqueEQAudioProcessor& processor; onirique::view::View view; std::unique_ptr<ui::Credits> credits; double before = 0, last = 0; bool ready = false;
+    std::unique_ptr<juce::VBlankAttachment> clock;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (OniriqueEQAudioProcessorEditor)
 };

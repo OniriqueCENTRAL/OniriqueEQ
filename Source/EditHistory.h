@@ -20,7 +20,7 @@ public:
     {
         for (auto* p : s.processor.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
-                if (r->getParameterID() != ids::peqListen && r->getParameterID() != ids::peqListenBand)
+                if (const auto id = r->getParameterID(); ! (id.startsWith ("peq") && id != ids::peqPower) && id != ids::bypass)      // les réglages d'avant le remaster suivent les nouveaux
                     params.push_back (r);
         committed = last = snapshot();
     }
