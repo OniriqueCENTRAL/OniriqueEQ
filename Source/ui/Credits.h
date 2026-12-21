@@ -9,7 +9,9 @@ class Credits final : public juce::Component
 {
 public:
     Credits (int width, int height, juce::Colour tint = {});
-    void prepare (float density);                               // peint d'avance tout ce qui ne dépend pas du rack : rien à attendre au clic
+    void prepare (float density) { while (prepareStep (density)) {} }
+    bool prepareStep (float density);                           // peint d'avance un morceau de la page ; faux quand tout est prêt : rien à attendre au clic
+    juce::Colour getTint() const { return chosen; }
     void open (const juce::Image& behind, float density);      // behind : la scène telle qu'elle est, à photographier avant
     void close() { if (leaving.target < 1) leaving.target = 1; }
     bool active() const { return isVisible() && leaving.target < 1; }
@@ -22,6 +24,6 @@ private:
     struct Star { float angle, reach, depth, size; };
     float zoomAt (float time) const;
     juce::Image front, scene, veil, mark, halo, ring, words[5];
-    juce::Colour glow, violet, air, airFar; std::vector<Star> stars; float grain = 0, time = 0, travel = 0; css::Glide leaving;
+    juce::Colour glow, violet, air, airFar; juce::Colour chosen; int prepared = 0; std::vector<Star> stars; float grain = 0, time = 0, travel = 0; css::Glide leaving;
 };
 } // namespace ui

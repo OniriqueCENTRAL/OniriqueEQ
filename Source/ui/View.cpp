@@ -11,13 +11,13 @@ static juce::PropertiesFile::Options prefsFile() { auto o = window::settingsFile
 void Preferences::load()
 {
     juce::PropertiesFile f (prefsFile()); pre = f.getBoolValue ("pre", pre); post = f.getBoolValue ("post", post); single = f.getBoolValue ("single", single); preview = f.getBoolValue ("preview", preview); dismiss = f.getBoolValue ("dismiss", dismiss); hints = f.getBoolValue ("hints", hints); side = f.getIntValue ("side", side);
-    auto d = [&] (const char* k, float& v, float lo, float hi) { v = juce::jlimit (lo, hi, (float) f.getDoubleValue (k, v)); }; d ("speed", speed, 0, 1); d ("tilt", tilt, 0, 6); d ("floor", floor, 60, 120); d ("visibility", visibility, 0, 1); d ("contrast", contrast, 0, 1); d ("scale", scale, 0.5f, 2); accent = (juce::uint32) f.getValue ("accent").getHexValue32(); fresh = ! f.containsKey ("accent");
+    auto d = [&] (const char* k, float& v, float lo, float hi) { v = juce::jlimit (lo, hi, (float) f.getDoubleValue (k, v)); }; d ("speed", speed, 0, 1); d ("tilt", tilt, 0, 6); d ("floor", floor, 60, 120); d ("visibility", visibility, 0, 1); d ("contrast", contrast, 0, 1); d ("scale", scale, 0.5f, 2); accent = (juce::uint32) f.getValue ("accent").getHexValue32(); fresh = ! f.containsKey ("accent"); spectrum = (juce::uint32) f.getValue ("spectrum").getHexValue32();
 }
 void Preferences::save() const
 {
     if (! keep) return;
     juce::PropertiesFile f (prefsFile()); f.setValue ("pre", pre); f.setValue ("post", post); f.setValue ("single", single); f.setValue ("preview", preview); f.setValue ("dismiss", dismiss); f.setValue ("hints", hints); f.setValue ("side", side);
-    f.setValue ("speed", speed); f.setValue ("tilt", tilt); f.setValue ("floor", floor); f.setValue ("visibility", visibility); f.setValue ("contrast", contrast); f.setValue ("scale", scale); f.setValue ("accent", String::toHexString ((int) accent)); f.saveIfNeeded();
+    f.setValue ("speed", speed); f.setValue ("tilt", tilt); f.setValue ("floor", floor); f.setValue ("visibility", visibility); f.setValue ("contrast", contrast); f.setValue ("scale", scale); f.setValue ("accent", String::toHexString ((int) accent)); f.setValue ("spectrum", String::toHexString ((int) spectrum)); f.saveIfNeeded();
 }
 
 //==============================================================================
@@ -58,7 +58,7 @@ void View::tick (double seconds)
     pre.pull (e.pre[0], e.pre[1]); post.pull (e.post[0], e.post[1]); sideSpectrum.pull (e.side, e.side);
     const int ch = activeChannel(); if (! frozen) { pre.update (focus ? focus : ch, prefs.speed, prefs.tilt, dt); post.update (focus ? focus : ch, prefs.speed, prefs.tilt, dt); sideSpectrum.update (0, prefs.speed, prefs.tilt, dt); }
     float peak = 0; for (int c = 0; c < 2; ++c) peak = juce::jmax (peak, e.peak[c].exchange (0.0f)); const float db = juce::Decibels::gainToDecibels (peak, -100.0f); level = db > level ? db : level + (db - level) * (1 - std::exp (-dt / 0.35f)); if (level < -99.5f) level = -100;
-    if (accentSeen != accentStamp.load()) { accentSeen = accentStamp.load(); if (prefs.keep) { Preferences q; q.load(); prefs.accent = q.accent; } }
+    if (accentSeen != accentStamp.load()) { accentSeen = accentStamp.load(); if (prefs.keep) { Preferences q; q.load(); prefs.accent = q.accent; prefs.spectrum = q.spectrum; } }
     if (++historyTick >= 8) { historyTick = 0; p.history.poll(); canUndoNow = p.history.canUndo(); canRedoNow = p.history.canRedo(); if (++licenceTick % 8 == 1) checkLicence(); }
     bool live = false; for (int b = 0; b < kBands && ! live; ++b) { const auto& v = s.bands[(size_t) b]; live = v.active() && (v.dynamic() || v.track || v.saturates()); }
     if (busy || holding() || drag != dNone || clock - movedAt < 1.2 || ! post.silent() || ! pre.silent() || (live && level > -99) || showing (pInstances) || std::memcmp (&before, &s, sizeof s) != 0) { busy = false; repaint(); }
@@ -146,7 +146,7 @@ void View::paintDecor (G& g)
 
 void View::paintSpectrum (G& g)
 {
-    const Colour base = focus == 0 && activeChannel() == 0 ? hex (0x2f6a70) : ink::channel (focus ? focus : activeChannel(), hex (0x2f6a70)).withMultipliedSaturation (0.75f).withMultipliedBrightness (0.55f); const float strong = 0.35f + 1.3f * prefs.visibility, bite = 0.4f + 1.2f * prefs.contrast;
+    const Colour base = water (focus == 0 && activeChannel() == 0 ? hex (0x2f6a70) : ink::channel (focus ? focus : activeChannel(), hex (0x2f6a70)).withMultipliedSaturation (0.75f).withMultipliedBrightness (0.55f)); const float strong = 0.35f + 1.3f * prefs.visibility, bite = 0.4f + 1.2f * prefs.contrast;
     auto shapeOf = [&] (const Analyzer& a, bool closed) { juce::Path q; const auto& v = a.get(); const int n = Analyzer::kPoints; const float base2 = at.h + 6; auto y = [&] (int i) { return juce::jmin (base2, 62 + (-6.0f - v[(size_t) i]) / prefs.floor * (at.h - 62)); }; Pt last (0, y (0)); if (closed) { q.startNewSubPath (0, base2); q.lineTo (last); } else q.startNewSubPath (last);
         for (int i = 1; i < n; ++i) { const Pt c ((float) i / (float) (n - 1) * at.w, y (i)); q.quadraticTo (last, (last + c) * 0.5f); last = c; } q.lineTo (last); if (closed) { q.lineTo (at.w, base2); q.closeSubPath(); } return q; };
     const Rect all (0, 40, at.w, at.h - 40); juce::Graphics::ScopedSaveState keep (g);

@@ -25,7 +25,7 @@ public:
 private:
     WindowLook windowLook;
     void limits (float scale);
-    OniriqueEQAudioProcessor& processor; onirique::view::View view; std::unique_ptr<ui::Credits> credits; double before = 0, last = 0; bool ready = false;
+    OniriqueEQAudioProcessor& processor; onirique::view::View view; std::unique_ptr<ui::Credits> credits; float creditsScale() const; void readyCredits(); int waited = 0; double before = 0, last = 0; bool ready = false;
     std::unique_ptr<juce::VBlankAttachment> clock;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (OniriqueEQAudioProcessorEditor)
 };

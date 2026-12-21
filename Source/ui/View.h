@@ -12,7 +12,8 @@ inline std::atomic<int> accentStamp { 0 };             // une couleur choisie da
 struct Preferences
 {
     bool pre = true, post = true, single = true, preview = true, dismiss = true, hints = true; int side = 1;      // SIDECHAIN : Off, Auto, On
-    float speed = 0.5f, tilt = 4.5f, floor = 90, visibility = 0.5f, contrast = 0.5f, scale = 1.0f; juce::uint32 accent = 0; bool fresh = false;                 // fresh : aucune couleur encore choisie dans cette version
+    float speed = 0.5f, tilt = 4.5f, floor = 90, visibility = 0.5f, contrast = 0.5f, scale = 1.0f; juce::uint32 accent = 0, spectrum = 0;      // 0 : la couleur de départ
+    bool fresh = false;                 // fresh : aucune couleur encore choisie dans cette version
     void load(); void save() const; bool keep = true;      // keep : faux dans les essais, qui ne doivent rien écrire sur ce PC
 };
 
@@ -34,6 +35,7 @@ public:
 
     std::function<void()> onLogo; std::function<void (float)> onScale;
     Preferences prefs;
+    Colour water (Colour otherwise) const { return prefs.spectrum != 0 ? Colour (prefs.spectrum).withMultipliedSaturation (0.85f).withMultipliedBrightness (0.55f) : otherwise; }      // le spectre
     Colour accent() const { return prefs.accent != 0 ? Colour (prefs.accent) : hex (0x5b8cff); }
     enum Pop { pNone, pSplit, pProcessing, pSettings, pBrowser, pSpan, pShape, pSlope, pLayer, pChannel, pStyle, pSplitPreset, pDetector, pSidechain, pPitch, pBand, pGraph, pBandChannel, pBandLayer, pBandMirror, pBandDuplicate, pColour, pRoot, pScale, pInstances, pWhy, pLicence };
     void open (Pop kind, Rect at) { pops.push_back ({ kind, at }); }

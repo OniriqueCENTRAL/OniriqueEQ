@@ -19,14 +19,23 @@ OniriqueEQAudioProcessorEditor::OniriqueEQAudioProcessorEditor (OniriqueEQAudioP
 }
 OniriqueEQAudioProcessorEditor::~OniriqueEQAudioProcessorEditor() { clock.reset(); setLookAndFeel (nullptr); if (view.prefs.keep) window::rememberOnThisComputer (kName, getWidth(), getHeight()); }
 void OniriqueEQAudioProcessorEditor::limits (float k) { setResizeLimits (juce::roundToInt (kMinW * k), juce::roundToInt (kMinH * k), juce::roundToInt (kMaxW * k), juce::roundToInt (kMaxH * k)); }
-void OniriqueEQAudioProcessorEditor::step (double t) { static constexpr float most = 0.1f; const float dt = last > 0 ? juce::jlimit (0.001f, most, (float) (t - last)) : 0.016f; last = t; if (credits != nullptr && credits->isVisible()) { credits->tick (dt); if (credits->active()) return; } view.tick (t); }
+void OniriqueEQAudioProcessorEditor::step (double t) { static constexpr float most = 0.1f; const float dt = last > 0 ? juce::jlimit (0.001f, most, (float) (t - last)) : 0.016f; last = t; if (credits != nullptr && credits->isVisible()) { credits->tick (dt); if (credits->isVisible()) return; } view.tick (t);
+    // la page du logo se peint d'avance, un petit morceau à la fois, quand la fenêtre est ouverte et la souris au repos
+    if (++waited > 40 && waited % 6 == 0 && getWidth() > 0 && ! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) { readyCredits(); credits->prepareStep (css::density (*this) * creditsScale()); } }
 void OniriqueEQAudioProcessorEditor::resized()
 {
-    if (getWidth() <= 0) return; const float k = view.prefs.scale; view.setTransform (juce::AffineTransform::scale (k)); view.setBounds (0, 0, juce::roundToInt ((float) getWidth() / k), juce::roundToInt ((float) getHeight() / k)); if (credits != nullptr) { credits->setVisible (false); credits.reset(); }
+    if (getWidth() <= 0) return; const float k = view.prefs.scale; view.setTransform (juce::AffineTransform::scale (k)); view.setBounds (0, 0, juce::roundToInt ((float) getWidth() / k), juce::roundToInt ((float) getHeight() / k)); if (credits != nullptr) { credits->setVisible (false); credits.reset(); } waited = 0;
     if (ready) window::remember (processor.apvts.state, getWidth(), getHeight());
+}
+float OniriqueEQAudioProcessorEditor::creditsScale() const { return (float) getHeight() / 940.0f; }
+/** La page du logo, à la taille et à la couleur du moment (refaite si l'une des deux a changé). */
+void OniriqueEQAudioProcessorEditor::readyCredits()
+{
+    const auto tint = view.prefs.accent != 0 ? juce::Colour (view.prefs.accent) : juce::Colour(); if (credits != nullptr && credits->getTint() == tint) return;
+    const float k = creditsScale(); credits = std::make_unique<ui::Credits> (juce::roundToInt ((float) getWidth() / k), 940, tint); credits->setTransform (juce::AffineTransform::scale (k)); addChildComponent (*credits); credits->setTopLeftPosition (0, 0); waited = 0;
 }
 void OniriqueEQAudioProcessorEditor::openCredits()
 {
-    if (credits != nullptr && credits->active()) return; const float tall = 940, k = (float) getHeight() / tall; credits = std::make_unique<ui::Credits> (juce::roundToInt ((float) getWidth() / k), (int) tall, view.prefs.accent != 0 ? juce::Colour (view.prefs.accent) : juce::Colour()); credits->setTransform (juce::AffineTransform::scale (k)); addChildComponent (*credits); credits->setTopLeftPosition (0, 0);
-    const float d = css::density (*this); credits->open (createComponentSnapshot (getLocalBounds(), true, d), d * k);
+    if (credits != nullptr && credits->active()) return;
+    readyCredits(); const float d = css::density (*this); credits->open (createComponentSnapshot (getLocalBounds(), true, d), d * creditsScale());
 }
