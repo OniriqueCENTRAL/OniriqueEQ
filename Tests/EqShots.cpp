@@ -65,7 +65,7 @@ int main (int argc, char** argv)
         }
         v.showForTest (f[5]); play (wait); if (f[5].contains ("credits")) { e->openCredits(); if (auto* c = e->creditsPage()) for (int i = 0; i < 200; ++i) c->tick (0.02f); }
         v.showForTest (f[5].contains ("mouse") ? f[5].fromFirstOccurrenceOf ("mouse", true, false).upToFirstOccurrenceOf (",", false, false) : juce::String());
-        const auto k = f[3].getFloatValue(); e->createComponentSnapshot (e->getLocalBounds(), true, k); play (0.35f); double ms = juce::Time::getMillisecondCounterHiRes(); auto im = e->createComponentSnapshot (e->getLocalBounds(), true, k); ms = juce::Time::getMillisecondCounterHiRes() - ms;
+        const auto k = f[3].getFloatValue(); e->createComponentSnapshot (e->getLocalBounds(), true, k); play (0.35f); for (int again = 0; again < 8; ++again) { e->createComponentSnapshot (e->getLocalBounds(), true, 1.0f); play (0.012f); }    /* une vitre refaite par image : sans ces passages, la photo garderait un vieux reflet */ double ms = juce::Time::getMillisecondCounterHiRes(); auto im = e->createComponentSnapshot (e->getLocalBounds(), true, k); ms = juce::Time::getMillisecondCounterHiRes() - ms;
         juce::File out (juce::File (a[3]).getChildFile (f[0] + ".png")); out.deleteFile(); juce::FileOutputStream os (out); juce::PNGImageFormat().writeImageToStream (im, os); std::printf ("%s %dx%d %.1f ms\n", f[0].toRawUTF8(), im.getWidth(), im.getHeight(), ms); std::fflush (stdout); e.reset();
     }
     if (onirique::lang::missed != nullptr) { juce::StringArray l; for (auto& w : *onirique::lang::missed) l.add (juce::String::fromUTF8 (w.c_str())); juce::File (a[3]).getChildFile ("sans-traduction.txt").replaceWithText (l.joinIntoString ("\n")); onirique::lang::missed = nullptr; }
