@@ -69,7 +69,7 @@ void View::glass (G& g, Rect r, float radius, Colour tint, float colour, int dep
         const int ow = juce::jmax (1, (int) std::ceil (r.getWidth() * kSmall)), oh = juce::jmax (1, (int) std::ceil (r.getHeight() * kSmall)); juce::Image out (juce::Image::RGB, ow, oh, false, juce::SoftwareImageType());
         {
             const juce::Image::BitmapData d (out, 0, 0, ow, oh, juce::Image::BitmapData::writeOnly); const float hw = r.getWidth() / 2, hh = r.getHeight() / 2, thick = juce::jmin (22.0f, hh * 0.6f), kx = r.getWidth() / (float) ow, ky = r.getHeight() / (float) oh;
-            const float tints[4] { tint.getFloatRed() * 255, tint.getFloatGreen() * 255, tint.getFloatBlue() * 255, 0 }, nights[4] { 9, 10, 15, 0 }, walls[4] { 17, 19, 27, 0 }; const auto tone = Four::load (tints), base = Four::load (nights), wall = Four::load (walls), vivid = Four::all (1.45f);
+            const float tints[4] { tint.getFloatRed() * 255, tint.getFloatGreen() * 255, tint.getFloatBlue() * 255, 0 }, nights[4] { prefs.night ? 11.0f : 9.0f, prefs.night ? 8.0f : 10.0f, prefs.night ? 10.0f : 15.0f, 0 }, walls[4] { prefs.night ? 25.0f : 17.0f, prefs.night ? 17.0f : 19.0f, prefs.night ? 20.0f : 27.0f, 0 }; const auto tone = Four::load (tints), base = Four::load (nights), wall = Four::load (walls), vivid = Four::all (1.45f);
             for (int y = 0; y < oh; ++y)
             {
                 const float v = ((float) y + 0.5f) / (float) oh, top = 0.75f * colour * (0.30f * std::pow (1 - v, 1.6f) + 0.05f), py = ((float) y + 0.5f) * ky - hh, qy = std::abs (py) - (hh - radius), my = juce::jmax (0.0f, qy);

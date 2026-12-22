@@ -13,6 +13,9 @@ struct Preferences
 {
     bool pre = true, post = true, single = true, preview = true, dismiss = true, hints = true; int side = 1;      // SIDECHAIN : Off, Auto, On
     float speed = 0.5f, tilt = 4.5f, floor = 90, visibility = 0.5f, glass = 0.0f, contrast = 0.5f, scale = 1.0f; juce::uint32 accent = 0, spectrum = 0;      // 0 : la couleur de départ
+    bool night = false, mono = false;   // night : le fond des premières versions, une nuit et des lueurs dans la couleur de l'interface ; mono : une seule couleur partout
+    static constexpr juce::uint32 firstRed = 0xffE5384A; bool original() const { return accent == firstRed && spectrum == firstRed && night && mono; } bool untouched() const { return accent == 0 && spectrum == 0 && ! night && ! mono; }
+    void setOriginal (bool on) { accent = spectrum = on ? firstRed : 0; night = mono = on; }
     bool fresh = false;                 // fresh : aucune couleur encore choisie dans cette version
     void load(); void save() const; bool keep = true;      // keep : faux dans les essais, qui ne doivent rien écrire sur ce PC
 };
@@ -35,7 +38,7 @@ public:
 
     std::function<void()> onLogo; std::function<void (float)> onScale;
     Preferences prefs;
-    Colour water (Colour otherwise) const { return prefs.spectrum != 0 ? Colour (prefs.spectrum).withMultipliedSaturation (0.85f).withMultipliedBrightness (0.55f) : otherwise; }      // le spectre
+    Colour water (Colour otherwise) const { return prefs.spectrum != 0 ? Colour (prefs.spectrum).withMultipliedSaturation (prefs.night ? 1.0f : 0.85f).withMultipliedBrightness (prefs.night ? 1.0f : 0.55f) : otherwise; }      // le spectre
     Colour accent() const { return prefs.accent != 0 ? Colour (prefs.accent) : hex (0x5b8cff); }
     enum Pop { pNone, pSplit, pProcessing, pSettings, pBrowser, pSpan, pShape, pSlope, pLayer, pChannel, pStyle, pSplitPreset, pDetector, pSidechain, pPitch, pBand, pGraph, pBandChannel, pBandLayer, pBandMirror, pBandDuplicate, pColour, pRoot, pScale, pInstances, pWhy, pLicence };
     void open (Pop kind, Rect at) { pops.push_back ({ kind, at }); }
@@ -109,7 +112,7 @@ private:
 
     OniriqueEQAudioProcessor& p; std::shared_ptr<void> assets; std::shared_ptr<Cursors> arrows; EngineSettings s; Analyzer pre, post, sideSpectrum;
     int cur = -1, lit = -1, focus = 0, focusLayer = 0, handleLit = -1; std::vector<bool> sel; float span = 12; bool frozen = false, piano = false; Monitor monitor; std::vector<Open> pops; int popAt = 0;
-    std::array<std::array<Trace, 3>, kBands> traces; juce::Image decor[2], keys[2]; float decorScale[2] {}, keysScale[2] {}; double clock = 0, movedAt = 0, restedAt = 0; int resting = -1; bool asleep = false, inMemory = false; float level = 0, peakHold[2] { -100, -100 }; bool clipped = false;
+    std::array<std::array<Trace, 3>, kBands> traces; Colour decorTint[2]; juce::Image decor[2], keys[2]; float decorScale[2] {}, keysScale[2] {}; double clock = 0, movedAt = 0, restedAt = 0; int resting = -1; bool asleep = false, inMemory = false; float level = 0, peakHold[2] { -100, -100 }; bool clipped = false;
     // un geste sur le graphe
     enum Drag { dNone, dNode, dRange, dLasso, dCreate, dHear, dLow, dHigh, dBoth, dScLow, dScHigh, dScBoth } drag = dNone; Pt from; std::vector<BandSettings> start; int grabbed = -1; float hearQ = 1; Rect lasso; bool moved = false, locked = false, axisX = false;
     std::vector<juce::RangedAudioParameter*> touched; std::unique_ptr<juce::TextEditor> editor; std::function<void (const String&)> editorDone;

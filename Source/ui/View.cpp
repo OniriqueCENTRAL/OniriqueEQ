@@ -11,13 +11,13 @@ static juce::PropertiesFile::Options prefsFile() { auto o = window::settingsFile
 void Preferences::load()
 {
     juce::PropertiesFile f (prefsFile()); pre = f.getBoolValue ("pre", pre); post = f.getBoolValue ("post", post); single = f.getBoolValue ("single", single); preview = f.getBoolValue ("preview", preview); dismiss = f.getBoolValue ("dismiss", dismiss); hints = f.getBoolValue ("hints", hints); side = f.getIntValue ("side", side);
-    auto d = [&] (const char* k, float& v, float lo, float hi) { v = juce::jlimit (lo, hi, (float) f.getDoubleValue (k, v)); }; d ("speed", speed, 0, 1); d ("tilt", tilt, 0, 6); d ("floor", floor, 60, 120); d ("visibility", visibility, 0, 1); d ("glass", glass, 0, 1); d ("contrast", contrast, 0, 1); d ("scale", scale, 0.5f, 2); accent = (juce::uint32) f.getValue ("accent").getHexValue32(); fresh = ! f.containsKey ("accent"); spectrum = (juce::uint32) f.getValue ("spectrum").getHexValue32();
+    auto d = [&] (const char* k, float& v, float lo, float hi) { v = juce::jlimit (lo, hi, (float) f.getDoubleValue (k, v)); }; d ("speed", speed, 0, 1); d ("tilt", tilt, 0, 6); d ("floor", floor, 60, 120); d ("visibility", visibility, 0, 1); d ("glass", glass, 0, 1); d ("contrast", contrast, 0, 1); d ("scale", scale, 0.5f, 2); accent = (juce::uint32) f.getValue ("accent").getHexValue32(); fresh = ! f.containsKey ("accent"); spectrum = (juce::uint32) f.getValue ("spectrum").getHexValue32(); night = f.getBoolValue ("night", night); mono = f.getBoolValue ("mono", mono);
 }
 void Preferences::save() const
 {
     if (! keep) return;
     juce::PropertiesFile f (prefsFile()); f.setValue ("pre", pre); f.setValue ("post", post); f.setValue ("single", single); f.setValue ("preview", preview); f.setValue ("dismiss", dismiss); f.setValue ("hints", hints); f.setValue ("side", side);
-    f.setValue ("speed", speed); f.setValue ("tilt", tilt); f.setValue ("floor", floor); f.setValue ("visibility", visibility); f.setValue ("glass", glass); f.setValue ("contrast", contrast); f.setValue ("scale", scale); f.setValue ("accent", String::toHexString ((int) accent)); f.setValue ("spectrum", String::toHexString ((int) spectrum)); f.saveIfNeeded();
+    f.setValue ("speed", speed); f.setValue ("tilt", tilt); f.setValue ("floor", floor); f.setValue ("visibility", visibility); f.setValue ("glass", glass); f.setValue ("contrast", contrast); f.setValue ("scale", scale); f.setValue ("accent", String::toHexString ((int) accent)); f.setValue ("spectrum", String::toHexString ((int) spectrum)); f.setValue ("night", night); f.setValue ("mono", mono); f.saveIfNeeded();
 }
 
 //==============================================================================
@@ -60,7 +60,7 @@ void View::tick (double seconds)
     if (prefs.pre) pre.pull (e.pre[0], e.pre[1]); else { pre.drop (e.pre[0]); pre.drop (e.pre[1]); } if (prefs.post) post.pull (e.post[0], e.post[1]); else { post.drop (e.post[0]); post.drop (e.post[1]); } if (sideOn) sideSpectrum.pull (e.side, e.side); else sideSpectrum.drop (e.side);
     const int ch = activeChannel(); if (! frozen) { pre.update (focus ? focus : ch, prefs.speed, prefs.tilt, dt); post.update (focus ? focus : ch, prefs.speed, prefs.tilt, dt); sideSpectrum.update (0, prefs.speed, prefs.tilt, dt); }
     float peak = 0; for (int c = 0; c < 2; ++c) peak = juce::jmax (peak, e.peak[c].exchange (0.0f)); const float db = juce::Decibels::gainToDecibels (peak, -100.0f); level = db > level ? db : level + (db - level) * (1 - std::exp (-dt / 0.35f)); if (level < -99.5f) level = -100;
-    if (accentSeen != accentStamp.load()) { accentSeen = accentStamp.load(); if (prefs.keep) { Preferences q; q.load(); prefs.accent = q.accent; prefs.spectrum = q.spectrum; } }
+    if (accentSeen != accentStamp.load()) { accentSeen = accentStamp.load(); if (prefs.keep) { Preferences q; q.load(); prefs.accent = q.accent; prefs.spectrum = q.spectrum; prefs.night = q.night; prefs.mono = q.mono; } }
     if (++historyTick >= 8) { historyTick = 0; p.history.poll(); canUndoNow = p.history.canUndo(); canRedoNow = p.history.canRedo(); if (++licenceTick % 8 == 1) checkLicence(); }
     bool live = false; for (int b = 0; b < kBands && ! live; ++b) { const auto& v = s.bands[(size_t) b]; live = v.active() && (v.dynamic() || v.track || v.saturates()); }
     if (busy || holding() || drag != dNone || clock - movedAt < 1.2 || ! post.silent() || ! pre.silent() || (live && level > -99) || showing (pInstances) || std::memcmp (&before, &s, sizeof s) != 0) { busy = asleep = false; repaint(); }
@@ -82,7 +82,7 @@ Pt View::handle (int b) const
 }
 /** L'écoute : du côté de la ligne 0. */
 Pt View::earPlace (int b) const { const auto n = node (b); return { n.x, n.y + (nodeDb (b) >= 0 ? 29.0f : -29.0f) }; }
-Colour View::colour (int b) const { const int c = s.bands[(size_t) b].used ? juce::roundToInt (val (b, fColour)) : 0; return ink::band (c > 0 ? c - 1 : b); }
+Colour View::colour (int b) const { const int c = s.bands[(size_t) b].used ? juce::roundToInt (val (b, fColour)) : 0; return c > 0 ? ink::band (c - 1) : prefs.mono ? accent() : ink::band (b); }      // une couleur choisie pour une bande reste la sienne
 bool View::dimmed (int b) const { const auto& v = s.bands[(size_t) b]; return (focus != 0 && v.channel != focus) || (focusLayer != 0 && v.layerNow() != focusLayer); }
 
 const std::vector<float>& View::trace (int b, int which, float hz, float gain)
@@ -165,11 +165,17 @@ void View::paintGraph (G& g)
 void View::paintDecor (G& g)
 {
     const float k = scaleOf (g); const size_t which = mirrored ? 1 : 0;
-    if (! decor[which].isValid() || std::abs (k - decorScale[which]) > 0.001f)
+    const Colour tint = prefs.night ? accent() : Colour(); if (! decor[which].isValid() || std::abs (k - decorScale[which]) > 0.001f || decorTint[which] != tint)
     {
-        decorScale[which] = k; decor[which] = canvas (at.w, at.h, k, [&] (G& q)
+        decorScale[which] = k; decorTint[which] = tint; decor[which] = canvas (at.w, at.h, k, [&] (G& q)
         {
-            q.fillAll (hex (ink::paper)); fill (q, { 0, 0, at.w, at.h }, 0, ellipse ({ at.w * 0.5f, at.h * 0.34f }, at.w * 0.62f, at.h * 0.75f, { { 0, hex (0x11151e, 0.75f) }, { 1, hex (0x11151e, 0) } })); fill (q, { 0, 0, at.w, at.h }, 0, linear ({ 0, 0, at.w, at.h }, 180, { { 0, black (0.34f) }, { 0.12f, black (0.10f) }, { 0.3f, black (0) }, { 0.85f, black (0) }, { 1, black (0.35f) } }));
+            if (prefs.night)
+            {
+                q.fillAll (hex (0x09080a)); auto glow = [&] (float x, float y, float rx, float ry, float a) { const auto c = tint.withMultipliedBrightness (0.60f); fill (q, { 0, 0, at.w, at.h }, 0, ellipse ({ x, y }, rx, ry, { { 0, c.withAlpha (a) }, { 0.5f, c.withAlpha (a * 0.38f) }, { 1, c.withAlpha (0.0f) } })); };
+                glow (at.w * 0.04f, -10, at.w * 0.46f, at.h * 0.62f, 0.50f); glow (at.w * 0.96f, at.h * 1.02f, at.w * 0.42f, at.h * 0.55f, 0.36f);
+            }
+            else { q.fillAll (hex (ink::paper)); fill (q, { 0, 0, at.w, at.h }, 0, ellipse ({ at.w * 0.5f, at.h * 0.34f }, at.w * 0.62f, at.h * 0.75f, { { 0, hex (0x11151e, 0.75f) }, { 1, hex (0x11151e, 0) } })); }
+             fill (q, { 0, 0, at.w, at.h }, 0, linear ({ 0, 0, at.w, at.h }, 180, { { 0, black (0.34f) }, { 0.12f, black (0.10f) }, { 0.3f, black (0) }, { 0.85f, black (0) }, { 1, black (0.35f) } }));
             for (int decade = 10; decade <= 10000; decade *= 10) for (int m = 1; m < 10; ++m)
             {
                 const float f = (float) (decade * m); if (f > 20000 || f < 20) continue; const float a = m == 1 ? 0.13f : m == 2 || m == 5 ? 0.062f : m == 3 ? 0.050f : 0; if (a <= 0) continue; const float x = xOf (f);
@@ -272,7 +278,7 @@ void View::paintNodes (G& g)
         }
         const float r = 6.0f + 2.6f * pick + 0.9f * near * (1 - pick);
         if (pick > 0.02f || near > 0.02f) for (int i = 0; i < 4; ++i) { g.setColour (c.withMultipliedAlpha ((0.10f * pick + 0.07f * near) * (1 - 0.18f * (float) i))); g.fillEllipse (box (n.x, n.y, 2 * (r + 2.6f * (float) (i + 1)), 2 * (r + 2.6f * (float) (i + 1)))); }
-        const auto q = nodeShape (n, r, v.layerNow()); g.setColour (hex (ink::paper, 0.92f)); g.fillPath (q); g.setColour (c); g.strokePath (q, juce::PathStrokeType (1.5f + 0.4f * pick)); g.setColour (c.withMultipliedAlpha (0.65f)); g.fillEllipse (box (n.x, n.y, r * 0.78f, r * 0.78f));
+        const auto q = nodeShape (n, r, v.layerNow()); g.setColour (hex (ink::paper, 0.92f)); g.fillPath (q); g.setColour (c); g.strokePath (q, juce::PathStrokeType (1.5f + 0.4f * pick)); if (prefs.mono) say (g, String (b + 1), box (n.x, n.y, 2 * r, 2 * r), 7.6f, c.interpolatedWith (Colours::white, 0.65f), J::centred, Weight::bold); else { g.setColour (c.withMultipliedAlpha (0.65f)); g.fillEllipse (box (n.x, n.y, r * 0.78f, r * 0.78f)); }
         if (v.channel != 0) { static const char* l[5] { "", "L", "R", "M", "S" }; const auto k = ink::channel (v.channel, accent()).withMultipliedAlpha (dim * (v.on ? 1.0f : 0.5f)); const Rect t (n.x + r + 2.4f, n.y - 5.0f, 9.5f, 10); g.setColour (hex (ink::paper, 0.85f)); g.fillRoundedRectangle (t, 3); g.setColour (k.withMultipliedAlpha (0.85f)); g.drawRoundedRectangle (t.reduced (0.4f), 3, 0.8f); say (g, l[v.channel], t, 7.0f, k, J::centred, Weight::bold); }
     }
     // la fiche au vol d'une bande qu'on survole sans l'avoir choisie

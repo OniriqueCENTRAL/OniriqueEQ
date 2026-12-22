@@ -26,7 +26,7 @@ void View::list (G& g, const String& id, Rect a, const juce::StringArray& items,
 }
 void View::segment (G& g, const String& id, Rect r, const juce::StringArray& t, int now, Colour c, std::function<void (int)> f, float px)
 {
-    const float w = r.getWidth() / (float) t.size(), rad = r.getHeight() / 2; g.setColour (hex (0x12141b)); g.fillRoundedRectangle (r, rad); ring (g, r, rad, 1, white (0.08f)); const float x = glide (id + "x", (float) now * w, 0.12f); const Rect on (r.getX() + x, r.getY(), w, r.getHeight()); fill (g, on, rad, linear (on, 180, { { 0, c.withAlpha (0.42f) }, { 1, c.withAlpha (0.28f) } })); ring (g, on, rad, 1, c.withAlpha (0.9f));
+    const float w = r.getWidth() / (float) t.size(), rad = r.getHeight() / 2; g.setColour (hex (0x12141b)); g.fillRoundedRectangle (r, rad); ring (g, r, rad, 1, white (0.08f)); const float x = glide (id + "x", (float) juce::jmax (0, now) * w, 0.12f); const Rect on (r.getX() + x, r.getY(), w, r.getHeight()); if (now >= 0) { fill (g, on, rad, linear (on, 180, { { 0, c.withAlpha (0.42f) }, { 1, c.withAlpha (0.28f) } })); ring (g, on, rad, 1, c.withAlpha (0.9f)); }
     for (int i = 0; i < t.size(); ++i) { const Rect q (r.getX() + w * (float) i, r.getY(), w, r.getHeight()); const String k = id + String (i); say (g, t[i], q, px, i == now ? ink::text() : ink::text (0.5f + 0.35f * hoverOf (k)), J::centred, Weight::semibold); zone (k, q).onClick ([f, i] { f (i); }); }
 }
 void View::toggleSwitch (G& g, const String& id, Rect r, const String& t, bool on, Colour c, std::function<void()> f)
@@ -109,7 +109,7 @@ void View::popWhy (G& g, Rect a)
 //==============================================================================
 void View::popSettings (G& g, Rect a)
 {
-    veil ((size_t) popAt); const auto c = accent(); const float w = 652, h = 336; const Rect r = panel (g, "settingspanel", fit ({ a.getRight() - w + 34, 39, w, h }), white (0.12f), 14); auto Y = [&] (float d) { return r.getY() + d; }; const float col[3] { r.getX() + 20, r.getX() + 226, r.getX() + 438 }, cw[3] { 178, 184, 194 }; static const char* heads[3] { "ANALYZER", "OPTIONS", "GENERAL" };
+    veil ((size_t) popAt); const auto c = accent(); const float w = 652, h = 356; const Rect r = panel (g, "settingspanel", fit ({ a.getRight() - w + 34, 39, w, h }), white (0.12f), 14); auto Y = [&] (float d) { return r.getY() + d; }; const float col[3] { r.getX() + 20, r.getX() + 226, r.getX() + 438 }, cw[3] { 178, 184, 194 }; static const char* heads[3] { "ANALYZER", "OPTIONS", "GENERAL" };
     for (int i = 0; i < 3; ++i) { say (g, heads[i], { col[i], Y (15), 120, 14 }, 8.4f, ink::text (0.42f), J::centredLeft, Weight::bold, 0.12f); if (i > 0) { g.setColour (white (0.06f)); g.fillRect (col[i] - 14, Y (18), 1.0f, h - 36); } }
     auto changed = [this] { prefs.save(); }; toggleSwitch (g, "aPre", { col[0], Y (38), cw[0], 20 }, "Pre", prefs.pre, c, [this, changed] { prefs.pre = ! prefs.pre; changed(); }); toggleSwitch (g, "aPost", { col[0], Y (60), cw[0], 20 }, "Post", prefs.post, c, [this, changed] { prefs.post = ! prefs.post; changed(); });
     auto knob = [&] (const char* id, const char* name, float y, float& v, float lo, float hi, float def, const String& shown) { say (g, name, { col[0], Y (y), 90, 12 }, 9, ink::text (0.66f), J::centredLeft, Weight::semibold); say (g, shown, { col[0] + 90, Y (y), cw[0] - 90, 12 }, 9, ink::text(), J::centredRight, Weight::bold); auto* t = &v; bar (g, id, { col[0], Y (y + 15), cw[0], 4.5f }, v, lo, hi, def, c, [t] (float k) { *t = k; }); };
@@ -130,7 +130,11 @@ void View::popSettings (G& g, Rect a)
         }
         y += 9;
     };
+    auto choice = [&] (const char* name, const char* id, const juce::StringArray& t, int now, std::function<void (int)> f) { y += 6; say (g, name, { col[1], Y (y), 70, 21 }, 9, ink::text (0.66f), J::centredLeft, Weight::semibold); segment (g, id, { col[1] + 66, Y (y), cw[1] - 66, 21 }, t, now, c, [this, f, changed] (int i) { f (i); changed(); accentSeen = ++accentStamp; }); y += 23; };
+    choice ("Colours", "cTheme", { "New", "Original" }, prefs.original() ? 1 : prefs.untouched() ? 0 : -1, [this] (int i) { prefs.setOriginal (i == 1); if (i == 1 && prefs.keep) look::choose (Preferences::firstRed); });
     swatches ("Interface colour", "sw", prefs.accent, 0x5b8cff, true); swatches ("Spectrum colour", "sp", prefs.spectrum, 0x3f8f97, false);
+    choice ("Background", "cNight", { "Blue", "Ember" }, prefs.night ? 1 : 0, [this] (int i) { prefs.night = i == 1; });
+    y += 5; opt ("cMono", "One colour for all bands", prefs.mono, [this, changed] { prefs.mono = ! prefs.mono; changed(); accentSeen = ++accentStamp; }, "Every band takes the interface colour, unless you chose one for it");
 
     say (g, "ONIRIQUE EQ", { col[2], Y (38), 120, 18 }, 10.4f, ink::text(), J::centredLeft, Weight::bold); say (g, "v" JucePlugin_VersionString, { col[2] + 90, Y (38), cw[2] - 90, 18 }, 9, ink::text (0.45f), J::centredRight);
     say (g, "UI Scale", { col[2], Y (68), 90, 20 }, 9.2f, ink::text (0.72f), J::centredLeft, Weight::semibold); { const float x = col[2] + cw[2]; auto step = [&] (const char* id, float cx, const char* t, float by) { const Rect q = box (cx, Y (78), 20, 20); g.setColour (white (0.05f + 0.07f * hoverOf (id))); g.fillEllipse (q); say (g, t, q.translated (0, -0.5f), 12, ink::text (0.85f)); zone (id, q).onClick ([this, by, changed] { prefs.scale = juce::jlimit (0.5f, 2.0f, std::round ((prefs.scale + by) * 10) / 10); changed(); if (onScale) onScale (prefs.scale); }); }; step ("scDown", x - 78, "-", -0.1f); step ("scUp", x - 10, "+", 0.1f); say (g, pc (100 * prefs.scale), box (x - 44, Y (78), 46, 18), 9.6f, ink::text(), J::centred, Weight::bold); auto& z = zone ("scZero", box (x - 44, Y (78), 44, 18)).hint ("Double-click: 100%"); z.twice = [this, changed] (const Mouse&) { prefs.scale = 1; changed(); if (onScale) onScale (1); }; }
