@@ -1,6 +1,7 @@
 #include "Css.h"
 #include "LogoShape.h"
 #include "BinaryData.h"
+#include "French.h"
 
 using namespace juce;
 
@@ -231,7 +232,7 @@ Font font (float px, Weight w, float spacing, bool italic)
 }
 Font display (float px, float spacing) { auto f = font (px, Weight::semibold, spacing); f.setHorizontalScale (1.12f); return f; }
 
-void text (Graphics& g, const String& t, Rect r, const Font& f, Colour c, Justification j) { g.setFont (f); g.setColour (c); g.drawText (t, r, j, false); }
+void text (Graphics& g, const String& t, Rect r, const Font& f, Colour c, Justification j) { const auto s = onirique::lang::tr (t); g.setFont (s != t ? f.withHeight (f.getHeight() * onirique::lang::squeeze (GlyphArrangement::getStringWidth (f, s), r.getWidth())) : f); g.setColour (c); g.drawText (s, r, j, false); }
 
 void glowText (Graphics& g, const String& t, Rect r, const Font& f, Colour c, Colour glow, float blur, Justification j)
 {

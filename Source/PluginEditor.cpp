@@ -9,7 +9,7 @@ OniriqueEQAudioProcessorEditor::OniriqueEQAudioProcessorEditor (OniriqueEQAudioP
 {
     setOpaque (true); setLookAndFeel (&windowLook); addAndMakeVisible (view);
     // la teinte choisie dans l'EQ d'avant le remaster reste choisie
-    if (view.prefs.fresh && look::file().existsAsFile()) { look::load(); const auto old = look::ember.getARGB(); view.prefs.accent = old == look::swatches[0].argb ? 0 : old; view.prefs.save(); }
+    if (view.prefs.fresh && look::file().existsAsFile()) { look::load(); const auto old = look::ember.getARGB(); view.prefs.accent = view.prefs.spectrum = old; view.prefs.save(); }
     view.onLogo = [this] { openCredits(); }; view.onScale = [this] (float k) { const auto w = (float) view.getWidth(), h = (float) view.getHeight(); limits (k); setSize (juce::roundToInt (w * k), juce::roundToInt (h * k)); resized(); };
 
     // la taille gardée se lit avant de poser les limites (elles redimensionnent déjà la fenêtre)

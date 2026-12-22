@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Css.h"
+#include "Lang.h"
 #include <functional>
 #include <unordered_map>
 
@@ -23,11 +24,12 @@ inline Colour text (float a = 0.92f) { return hex (0xe8ecf4, a); }
 inline Colour channel (int c, Colour accent) { switch (c) { case 1: return hex (left); case 2: return hex (right); case 3: return hex (mid); case 4: return hex (amber); default: return accent; } }
 }
 
-inline void say (G& g, const String& s, Rect r, float px, Colour c, J j = J::centred, Weight w = Weight::medium, float spacing = 0)
+inline void say (G& g, const String& t, Rect r, float px, Colour c, J j = J::centred, Weight w = Weight::medium, float spacing = 0)
 {
+    const auto s = lang::tr (t); if (lang::french && s != t && t[0] != 0x2060) px *= lang::squeeze (juce::GlyphArrangement::getStringWidth (font (px, w, spacing), s), r.getWidth());
     g.setFont (font (px, w, spacing)); g.setColour (c); g.drawText (s, r, j, false);
 }
-inline float width (const String& s, float px, Weight w = Weight::medium) { return juce::GlyphArrangement::getStringWidth (font (px, w), s); }
+inline float width (const String& s, float px, Weight w = Weight::medium) { return juce::GlyphArrangement::getStringWidth (font (px, w), lang::tr (s)); }
 inline Rect box (float cx, float cy, float w, float h) { return { cx - w / 2, cy - h / 2, w, h }; }
 inline Colour mix (Colour a, Colour b, float t) { return a.interpolatedWith (b, juce::jlimit (0.0f, 1.0f, t)); }
 inline juce::PathStrokeType pen (float w) { return { w, juce::PathStrokeType::curved, juce::PathStrokeType::rounded }; }

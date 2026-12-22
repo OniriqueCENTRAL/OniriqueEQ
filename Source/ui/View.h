@@ -11,12 +11,13 @@ struct Cursors;
 inline std::atomic<int> accentStamp { 0 };             // une couleur choisie dans une fenêtre passe aux autres EQ ouverts
 struct Preferences
 {
+    static constexpr juce::uint32 firstRed = 0xffE5384A;     // le rouge ONIRIQUE : la couleur par défaut
     bool pre = true, post = true, single = true, preview = true, dismiss = true, hints = true; int side = 1;      // SIDECHAIN : Off, Auto, On
-    float speed = 0.5f, tilt = 4.5f, floor = 90, visibility = 0.5f, glass = 0.0f, contrast = 0.5f, scale = 1.0f; juce::uint32 accent = 0, spectrum = 0;      // 0 : la couleur de départ
-    bool night = false, mono = false;   // night : le fond des premières versions, une nuit et des lueurs dans la couleur de l'interface ; mono : une seule couleur partout
-    static constexpr juce::uint32 firstRed = 0xffE5384A; bool original() const { return accent == firstRed && spectrum == firstRed && night && mono; } bool untouched() const { return accent == 0 && spectrum == 0 && ! night && ! mono; }
+    float speed = 0.5f, tilt = 4.5f, floor = 90, visibility = 0.5f, glass = 0.0f, shade = 0.0f, contrast = 0.5f, scale = 1.0f; juce::uint32 accent = firstRed, spectrum = firstRed; int lang = 0;      // 0 : le bleu des premiers essais ; lang : 0 comme le PC, 1 anglais, 2 français
+    bool night = true, mono = true;   // night : le fond des premières versions, une nuit et des lueurs dans la couleur de l'interface ; mono : une seule couleur partout
+    bool original() const { return accent == firstRed && spectrum == firstRed && night && mono; } bool untouched() const { return accent == 0 && spectrum == 0 && ! night && ! mono; }
     void setOriginal (bool on) { accent = spectrum = on ? firstRed : 0; night = mono = on; }
-    bool fresh = false;                 // fresh : aucune couleur encore choisie dans cette version
+    bool fresh = false;                 // fresh : première ouverture de cette version, la teinte de l'ancienne est reprise
     void load(); void save() const; bool keep = true;      // keep : faux dans les essais, qui ne doivent rien écrire sur ce PC
 };
 
@@ -122,7 +123,7 @@ private:
     void applyPreset (const String&);
 
     // ---- Glass.cpp : le verre des petites fenêtres, et l'activation
-    struct Back { juce::Image image; Rect done, asked, last; double made = -1; }; std::vector<Back> backs; struct Pane { Rect r; int depth = 0, order = 0, seen = 0; double made = -1; juce::Image image; Colour tint; float colour = 0, dark = 0, solid = 0; }; std::vector<Pane> panes; int lastPane = -1, paneTurn = 0; double calm = 1, cost = 0.005, tickMs = 0; std::vector<float> near, far, blend; bool mirrored = false;
+    struct Back { juce::Image image; Rect done, asked, last; double made = -1; }; std::vector<Back> backs; struct Pane { Rect r; int depth = 0, order = 0, seen = 0; double made = -1; juce::Image image; Colour tint; float colour = 0, dark = 0, solid = 0, shade = 0; }; std::vector<Pane> panes; int lastPane = -1, paneTurn = 0; double calm = 1, cost = 0.005, tickMs = 0; std::vector<float> near, far, blend; bool mirrored = false;
     const juce::Image& behind (Rect need, int depth);
     void glass (G&, Rect, float radius, Colour tint, float colour, int depth, float dark = 0.52f);
     int accentSeen = accentStamp.load(); license::Status licence; bool licenceSeen = false; void checkLicence(); void paintLicencePill (G&, float left, float right); void popLicence (G&);

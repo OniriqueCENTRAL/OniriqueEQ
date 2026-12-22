@@ -51,16 +51,16 @@ static void soften (std::vector<float>& v, std::vector<float>& spare, int w, int
 
 void View::glass (G& g, Rect r, float radius, Colour tint, float colour, int depth, float dark)
 {
-    const auto night = hex (0x090a0f);
-    if (mirrored) { fill (g, r, radius, linear (r, 180, { { 0, mix (night, tint, 0.30f * colour).withAlpha (0.88f) }, { 1, night.withAlpha (0.90f) } })); return; }
+    const auto night = hex (0x090a0f); const float shade = juce::jlimit (0.0f, 1.0f, prefs.shade);
+    if (mirrored) { fill (g, r, radius, linear (r, 180, { { 0, mix (night, tint, 0.30f * colour * (1 - 0.7f * shade)).withAlpha (0.88f) }, { 1, night.withAlpha (0.90f) } })); return; }
     // les vitres se reconnaissent à leur ordre et à leur taille : celle qu'on déplace reste la même
     const int order = paneTurn++; const double life = (depth > 0 ? 0.045 : 0.030) * calm; Pane* pane = nullptr; for (auto& q : panes) if (q.depth == depth && q.order == order && std::abs (q.r.getWidth() - r.getWidth()) < 0.5f && std::abs (q.r.getHeight() - r.getHeight()) < 0.5f) pane = &q;
     if (pane == nullptr) { panes.erase (std::remove_if (panes.begin(), panes.end(), [this] (const Pane& q) { return frames - q.seen > 8; }), panes.end()); panes.push_back ({}); pane = &panes.back(); pane->depth = depth; pane->order = order; }
     double oldest = 0; for (auto& q : panes) if (&q != pane && frames - q.seen < 2) oldest = juce::jmax (oldest, clock - q.made);
     const double age = clock - pane->made; const float solid = juce::jlimit (0.0f, 1.0f, prefs.glass); const bool full = solid > 0.995f, turn = ! full && (age < 0 || (age >= life && age >= oldest)) && lastPane != frames; pane->seen = frames; pane->r = r;
-    if (pane->image.isNull() || turn || pane->tint != tint || std::abs (pane->colour - colour) > 0.01f || pane->dark != dark || pane->solid != solid)
+    if (pane->image.isNull() || turn || pane->tint != tint || std::abs (pane->colour - colour) > 0.01f || pane->dark != dark || pane->solid != solid || pane->shade != shade)
     {
-        lastPane = frames; pane->made = clock; pane->tint = tint; pane->colour = colour; pane->dark = dark; pane->solid = solid;
+        lastPane = frames; pane->made = clock; pane->tint = tint; pane->colour = colour; pane->dark = dark; pane->solid = solid; pane->shade = shade;
         const float margin = 30; auto image = full ? juce::Image() : behind (r.expanded (margin), depth); const int W = full ? 1 << 20 : image.getWidth(), H = full ? 1 << 20 : image.getHeight();
         // le morceau d'image utile, en deux flous : léger pour l'arête, profond pour le centre
         const auto area = (r.expanded (margin) * kSmall).getSmallestIntegerContainer().getIntersection ({ 0, 0, W, H }); const int w = area.getWidth(), h = area.getHeight(); if (w < 4 || h < 4) return;
@@ -69,7 +69,7 @@ void View::glass (G& g, Rect r, float radius, Colour tint, float colour, int dep
         const int ow = juce::jmax (1, (int) std::ceil (r.getWidth() * kSmall)), oh = juce::jmax (1, (int) std::ceil (r.getHeight() * kSmall)); juce::Image out (juce::Image::RGB, ow, oh, false, juce::SoftwareImageType());
         {
             const juce::Image::BitmapData d (out, 0, 0, ow, oh, juce::Image::BitmapData::writeOnly); const float hw = r.getWidth() / 2, hh = r.getHeight() / 2, thick = juce::jmin (22.0f, hh * 0.6f), kx = r.getWidth() / (float) ow, ky = r.getHeight() / (float) oh;
-            const float tints[4] { tint.getFloatRed() * 255, tint.getFloatGreen() * 255, tint.getFloatBlue() * 255, 0 }, nights[4] { prefs.night ? 11.0f : 9.0f, prefs.night ? 8.0f : 10.0f, prefs.night ? 10.0f : 15.0f, 0 }, walls[4] { prefs.night ? 25.0f : 17.0f, prefs.night ? 17.0f : 19.0f, prefs.night ? 20.0f : 27.0f, 0 }; const auto tone = Four::load (tints), base = Four::load (nights), wall = Four::load (walls), vivid = Four::all (1.45f);
+            const float tints[4] { tint.getFloatRed() * 255, tint.getFloatGreen() * 255, tint.getFloatBlue() * 255, 0 }, nights[4] { prefs.night ? 11.0f : 9.0f, prefs.night ? 8.0f : 10.0f, prefs.night ? 10.0f : 15.0f, 0 }, walls[4] { prefs.night ? 25.0f : 17.0f, prefs.night ? 17.0f : 19.0f, prefs.night ? 20.0f : 27.0f, 0 }; const float deeps[4] { 5, prefs.night ? 4.0f : 5.0f, prefs.night ? 5.0f : 8.0f, 0 }; const auto tone = Four::load (tints), base = Four::load (nights), wall = Four::load (walls), vivid = Four::all (1.45f), abyss = Four::load (deeps);
             for (int y = 0; y < oh; ++y)
             {
                 const float v = ((float) y + 0.5f) / (float) oh, top = 0.75f * colour * (0.30f * std::pow (1 - v, 1.6f) + 0.05f), py = ((float) y + 0.5f) * ky - hh, qy = std::abs (py) - (hh - radius), my = juce::jmax (0.0f, qy);
@@ -83,7 +83,7 @@ void View::glass (G& g, Rect r, float radius, Colour tint, float colour, int dep
                     auto c = full ? wall : take (far); const float edge = juce::jmin (1.0f, t * 1.5f); if (edge > 0 && ! full) c = c + Four::all (edge) * (take (near) - c);
                     // plus vif, plus lumineux vers l'arête ; teinté par la bande vers le haut ; assombri au centre pour les textes
                     float q[4]; c.store (q); const float keep = (1 - dark) + dark * 0.55f * t * t; const auto grey = Four::all (0.30f * q[0] + 0.59f * q[1] + 0.11f * q[2]);
-                    auto o = (grey + vivid * (c - grey)) * Four::all (1.35f + 0.75f * t); o = base + Four::all (keep) * (o - base); o = o + Four::all (solid) * (wall - o); o = o + Four::all (top) * (tone - o) + Four::all (5.0f * t * t); o.store (q);
+                    auto o = (grey + vivid * (c - grey)) * Four::all (1.35f + 0.75f * t); o = base + Four::all (keep) * (o - base); o = o + Four::all (solid) * (wall - o); o = o + Four::all (top) * (tone - o) + Four::all (5.0f * t * t); o = o + Four::all (0.85f * shade) * (abyss - o); o.store (q);
                     auto byte = [] (float f) { return (juce::uint8) juce::jlimit (0.0f, 255.0f, f); }; reinterpret_cast<juce::PixelRGB*> (d.getPixelPointer (x, y))->setARGB (255, byte (q[0]), byte (q[1]), byte (q[2]));
                 }
             }
@@ -119,12 +119,12 @@ void View::popLicence (G& g)
     veil ((size_t) popAt); g.setColour (hex (0x05060a, 0.55f)); g.fillRect (0.0f, 0.0f, at.w, at.h); const bool ok = licence.state == license::State::licensed, trial = licence.state == license::State::trial, late = ! ok && ! trial && licence.renewal; const auto c = ok ? accent() : trial ? hex (ink::amber) : hex (0xff6b5e); const float w = 500, h = 286; const Rect r = panel (g, "licencepanel", box (at.w / 2, at.h / 2, w, h), c, 22); const float x = r.getX() + 34, in = w - 68; auto Y = [&] (float d) { return r.getY() + d; };
     g.setColour (c.withAlpha (0.12f)); g.fillEllipse (box (r.getRight() - 62, Y (60), 64, 64)); css::logo (g, box (r.getRight() - 62, Y (60), 42, 38), Colours::white);
     say (g, ok ? "LICENSE" : trial ? "FREE TRIAL" : late ? "LICENSE TO RENEW" : "DEMO MODE", { x, Y (32), 250, 14 }, 9, c.brighter (0.2f), J::centredLeft, Weight::bold, 0.16f); const int days = licence.daysLeft(); say (g, ok ? String ("ONIRIQUE EQ is activated") : trial ? String (days) + (days == 1 ? " day left" : " days left") : late ? String ("Open ONIRIQUE CENTRAL") : String ("Activation required"), { x, Y (50), 340, 30 }, 21, Colours::white, J::centredLeft, Weight::bold);
-    const String who = licence.email.isNotEmpty() ? " on the account " + licence.email : String(); String body;
-    if (ok) body = "Activated on this computer" + who + ".\n\n" + (licence.expiresAt > 0 ? "Subscription license: ONIRIQUE CENTRAL renews it at each launch while the subscription runs.\n\n" : "") + "Your licenses and activated computers are managed in ONIRIQUE CENTRAL.";
-    else if (trial) body = "The trial is running" + who + ".\n\nEverything works in real time. Exports are replaced by white noise until the plugin is purchased.\n\nBuy it on onirique.store or in ONIRIQUE CENTRAL: it is recognised here within seconds.";
-    else if (late) body = "ONIRIQUE EQ is yours" + who + ", but its license has not been renewed for more than 90 days.\n\nOpen ONIRIQUE CENTRAL with an internet connection: it renews your licenses within seconds. Offline, a license stays valid for 90 days after each renewal.";
-    else body = "ONIRIQUE EQ is not activated on this computer.\n\nWithout a license it works in real time, but every export is replaced by white noise.\n\nOpen ONIRIQUE CENTRAL, sign in, then activate the plugin or start its free 7-day trial. It is recognised here within seconds.";
-    { juce::AttributedString s2; s2.setJustification (J::topLeft); s2.setLineSpacing (3); s2.append (body, font (11.2f, Weight::medium), ink::text (0.70f)); s2.draw (g, { x, Y (96), in, 124 }); }
+    const String who = licence.email.isNotEmpty() ? lang::tr (" on the account ") + licence.email : String(); String body;
+    if (ok) body = lang::tr ("Activated on this computer") + who + ".\n\n" + (licence.expiresAt > 0 ? lang::tr ("Subscription license: ONIRIQUE CENTRAL renews it at each launch while the subscription runs.") + "\n\n" : "") + lang::tr ("Your licenses and activated computers are managed in ONIRIQUE CENTRAL.");
+    else if (trial) body = lang::tr ("The trial is running") + who + "." + "\n\n" + lang::tr ("Everything works in real time. Exports are replaced by white noise until the plugin is purchased.") + "\n\n" + lang::tr ("Buy it on onirique.store or in ONIRIQUE CENTRAL: it is recognised here within seconds.");
+    else if (late) body = lang::tr ("ONIRIQUE EQ is yours") + who + lang::tr (", but its license has not been renewed for more than 90 days.") + "\n\n" + lang::tr ("Open ONIRIQUE CENTRAL with an internet connection: it renews your licenses within seconds. Offline, a license stays valid for 90 days after each renewal.");
+    else body = lang::tr ("ONIRIQUE EQ is not activated on this computer.") + "\n\n" + lang::tr ("Without a license it works in real time, but every export is replaced by white noise.") + "\n\n" + lang::tr ("Open ONIRIQUE CENTRAL, sign in, then activate the plugin or start its free 7-day trial. It is recognised here within seconds.");
+    { juce::AttributedString s2; s2.setJustification (J::topLeft); s2.setLineSpacing (3); s2.append (body, font (lang::french ? 10.4f : 11.2f, Weight::medium), ink::text (0.70f)); s2.draw (g, { x, Y (96), in, 124 }); }
     const float y = r.getBottom() - 56; pill (g, "licOpen", { x, y, 178, 30 }, "Open ONIRIQUE CENTRAL", c, true, [] { license::core::openCentral(); }, 10.2f); pill (g, "licCheck", { x + 188, y, 100, 30 }, "Check again", c, false, [this] { p.license.refresh(); checkLicence(); }, 10.2f); pill (g, "licClose", { x + 298, y, ok || trial ? 84.0f : 134.0f, 30 }, ok || trial ? "Close" : "Continue in demo", c, false, [this] { close(); }, 10.2f);
 }
 } // namespace onirique::view

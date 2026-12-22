@@ -11,13 +11,15 @@ static juce::PropertiesFile::Options prefsFile() { auto o = window::settingsFile
 void Preferences::load()
 {
     juce::PropertiesFile f (prefsFile()); pre = f.getBoolValue ("pre", pre); post = f.getBoolValue ("post", post); single = f.getBoolValue ("single", single); preview = f.getBoolValue ("preview", preview); dismiss = f.getBoolValue ("dismiss", dismiss); hints = f.getBoolValue ("hints", hints); side = f.getIntValue ("side", side);
-    auto d = [&] (const char* k, float& v, float lo, float hi) { v = juce::jlimit (lo, hi, (float) f.getDoubleValue (k, v)); }; d ("speed", speed, 0, 1); d ("tilt", tilt, 0, 6); d ("floor", floor, 60, 120); d ("visibility", visibility, 0, 1); d ("glass", glass, 0, 1); d ("contrast", contrast, 0, 1); d ("scale", scale, 0.5f, 2); accent = (juce::uint32) f.getValue ("accent").getHexValue32(); fresh = ! f.containsKey ("accent"); spectrum = (juce::uint32) f.getValue ("spectrum").getHexValue32(); night = f.getBoolValue ("night", night); mono = f.getBoolValue ("mono", mono);
+    auto d = [&] (const char* k, float& v, float lo, float hi) { v = juce::jlimit (lo, hi, (float) f.getDoubleValue (k, v)); }; d ("speed", speed, 0, 1); d ("tilt", tilt, 0, 6); d ("floor", floor, 60, 120); d ("visibility", visibility, 0, 1); d ("glass", glass, 0, 1); d ("contrast", contrast, 0, 1); d ("scale", scale, 0.5f, 2); d ("shade", shade, 0, 1); lang = juce::jlimit (0, 2, f.getIntValue ("lang", lang)); lang::choose (lang);
+    // le rouge pour tous ceux qui n'avaient pas choisi leur couleur d'interface ; une couleur choisie reste
+    const auto was = (juce::uint32) f.getValue ("accent").getHexValue32(), tone = (juce::uint32) f.getValue ("spectrum").getHexValue32(); if (f.containsKey ("theme") || (f.containsKey ("accent") && (was != 0 || (tone != 0 && tone != firstRed)))) { accent = was; spectrum = tone; night = f.getBoolValue ("night", false); mono = f.getBoolValue ("mono", false); } else setOriginal (true); fresh = ! f.containsKey ("accent");
 }
 void Preferences::save() const
 {
     if (! keep) return;
     juce::PropertiesFile f (prefsFile()); f.setValue ("pre", pre); f.setValue ("post", post); f.setValue ("single", single); f.setValue ("preview", preview); f.setValue ("dismiss", dismiss); f.setValue ("hints", hints); f.setValue ("side", side);
-    f.setValue ("speed", speed); f.setValue ("tilt", tilt); f.setValue ("floor", floor); f.setValue ("visibility", visibility); f.setValue ("glass", glass); f.setValue ("contrast", contrast); f.setValue ("scale", scale); f.setValue ("accent", String::toHexString ((int) accent)); f.setValue ("spectrum", String::toHexString ((int) spectrum)); f.setValue ("night", night); f.setValue ("mono", mono); f.saveIfNeeded();
+    f.setValue ("speed", speed); f.setValue ("tilt", tilt); f.setValue ("floor", floor); f.setValue ("visibility", visibility); f.setValue ("glass", glass); f.setValue ("contrast", contrast); f.setValue ("scale", scale); f.setValue ("accent", String::toHexString ((int) accent)); f.setValue ("spectrum", String::toHexString ((int) spectrum)); f.setValue ("night", night); f.setValue ("mono", mono); f.setValue ("shade", shade); f.setValue ("lang", lang); f.setValue ("theme", 2); f.saveIfNeeded();
 }
 
 //==============================================================================
@@ -60,7 +62,7 @@ void View::tick (double seconds)
     if (prefs.pre) pre.pull (e.pre[0], e.pre[1]); else { pre.drop (e.pre[0]); pre.drop (e.pre[1]); } if (prefs.post) post.pull (e.post[0], e.post[1]); else { post.drop (e.post[0]); post.drop (e.post[1]); } if (sideOn) sideSpectrum.pull (e.side, e.side); else sideSpectrum.drop (e.side);
     const int ch = activeChannel(); if (! frozen) { pre.update (focus ? focus : ch, prefs.speed, prefs.tilt, dt); post.update (focus ? focus : ch, prefs.speed, prefs.tilt, dt); sideSpectrum.update (0, prefs.speed, prefs.tilt, dt); }
     float peak = 0; for (int c = 0; c < 2; ++c) peak = juce::jmax (peak, e.peak[c].exchange (0.0f)); const float db = juce::Decibels::gainToDecibels (peak, -100.0f); level = db > level ? db : level + (db - level) * (1 - std::exp (-dt / 0.35f)); if (level < -99.5f) level = -100;
-    if (accentSeen != accentStamp.load()) { accentSeen = accentStamp.load(); if (prefs.keep) { Preferences q; q.load(); prefs.accent = q.accent; prefs.spectrum = q.spectrum; prefs.night = q.night; prefs.mono = q.mono; } }
+    if (accentSeen != accentStamp.load()) { accentSeen = accentStamp.load(); if (prefs.keep) { Preferences q; q.load(); prefs.accent = q.accent; prefs.spectrum = q.spectrum; prefs.night = q.night; prefs.mono = q.mono; prefs.lang = q.lang; } }
     if (++historyTick >= 8) { historyTick = 0; p.history.poll(); canUndoNow = p.history.canUndo(); canRedoNow = p.history.canRedo(); if (++licenceTick % 8 == 1) checkLicence(); }
     bool live = false; for (int b = 0; b < kBands && ! live; ++b) { const auto& v = s.bands[(size_t) b]; live = v.active() && (v.dynamic() || v.track || v.saturates()); }
     if (busy || holding() || drag != dNone || clock - movedAt < 1.2 || ! post.silent() || ! pre.silent() || (live && level > -99) || showing (pInstances) || std::memcmp (&before, &s, sizeof s) != 0) { busy = asleep = false; repaint(); }
