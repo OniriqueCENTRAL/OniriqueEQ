@@ -11,13 +11,13 @@ static juce::PropertiesFile::Options prefsFile() { auto o = window::settingsFile
 void Preferences::load()
 {
     juce::PropertiesFile f (prefsFile()); pre = f.getBoolValue ("pre", pre); post = f.getBoolValue ("post", post); single = f.getBoolValue ("single", single); preview = f.getBoolValue ("preview", preview); dismiss = f.getBoolValue ("dismiss", dismiss); hints = f.getBoolValue ("hints", hints); side = f.getIntValue ("side", side);
-    auto d = [&] (const char* k, float& v, float lo, float hi) { v = juce::jlimit (lo, hi, (float) f.getDoubleValue (k, v)); }; d ("speed", speed, 0, 1); d ("tilt", tilt, 0, 6); d ("floor", floor, 60, 120); d ("visibility", visibility, 0, 1); d ("contrast", contrast, 0, 1); d ("scale", scale, 0.5f, 2); accent = (juce::uint32) f.getValue ("accent").getHexValue32(); fresh = ! f.containsKey ("accent"); spectrum = (juce::uint32) f.getValue ("spectrum").getHexValue32();
+    auto d = [&] (const char* k, float& v, float lo, float hi) { v = juce::jlimit (lo, hi, (float) f.getDoubleValue (k, v)); }; d ("speed", speed, 0, 1); d ("tilt", tilt, 0, 6); d ("floor", floor, 60, 120); d ("visibility", visibility, 0, 1); d ("glass", glass, 0, 1); d ("contrast", contrast, 0, 1); d ("scale", scale, 0.5f, 2); accent = (juce::uint32) f.getValue ("accent").getHexValue32(); fresh = ! f.containsKey ("accent"); spectrum = (juce::uint32) f.getValue ("spectrum").getHexValue32();
 }
 void Preferences::save() const
 {
     if (! keep) return;
     juce::PropertiesFile f (prefsFile()); f.setValue ("pre", pre); f.setValue ("post", post); f.setValue ("single", single); f.setValue ("preview", preview); f.setValue ("dismiss", dismiss); f.setValue ("hints", hints); f.setValue ("side", side);
-    f.setValue ("speed", speed); f.setValue ("tilt", tilt); f.setValue ("floor", floor); f.setValue ("visibility", visibility); f.setValue ("contrast", contrast); f.setValue ("scale", scale); f.setValue ("accent", String::toHexString ((int) accent)); f.setValue ("spectrum", String::toHexString ((int) spectrum)); f.saveIfNeeded();
+    f.setValue ("speed", speed); f.setValue ("tilt", tilt); f.setValue ("floor", floor); f.setValue ("visibility", visibility); f.setValue ("glass", glass); f.setValue ("contrast", contrast); f.setValue ("scale", scale); f.setValue ("accent", String::toHexString ((int) accent)); f.setValue ("spectrum", String::toHexString ((int) spectrum)); f.saveIfNeeded();
 }
 
 //==============================================================================
@@ -47,7 +47,7 @@ void View::measure()
 {
     at.w = (float) getWidth(); at.h = (float) getHeight(); const float k = ease ("piano", piano, 0.18f); at.floor = at.h - 27 - 13 * k; at.zero = 0.3955f * (at.h - 20 * k); at.step = (at.zero - 65.5f) / glide ("span", span, 0.20f);
 }
-void View::resized() { for (auto& d : decor) d = {}; backs.clear(); for (auto& t : traces) for (auto& u : t) u.valid = false; measure(); }
+void View::resized() { for (auto& d : decor) d = {}; for (auto& d : keys) d = {}; backs.clear(); for (auto& t : traces) for (auto& u : t) u.valid = false; measure(); }
 
 void View::tick (double seconds)
 { 
@@ -147,7 +147,7 @@ void View::paint (G& g)
 { 
     const double began = juce::Time::getMillisecondCounterHiRes(); const juce::ScopeGuard timed { [&] { const double ms = juce::Time::getMillisecondCounterHiRes() - began + tickMs; cost += (juce::jmin (0.1, ms * 0.001) - cost) * 0.08; calm = juce::jlimit (1.0, 3.0, cost / 0.005); } };
     // sans carte graphique, tout reste en mémoire ; avec elle, les images fixes y restent
-    const bool memory = dynamic_cast<juce::LowLevelGraphicsSoftwareRenderer*> (&g.getInternalContext()) != nullptr; if (memory != inMemory) { inMemory = memory; decor[0] = {}; panes.clear(); } css::inMemory = memory; const juce::ScopeGuard back { [] { css::inMemory = false; } };
+    const bool memory = dynamic_cast<juce::LowLevelGraphicsSoftwareRenderer*> (&g.getInternalContext()) != nullptr; if (memory != inMemory) { inMemory = memory; decor[0] = {}; keys[0] = {}; panes.clear(); } css::inMemory = memory; const juce::ScopeGuard back { [] { css::inMemory = false; } };
     ++frames;
     zones.clear(); measure(); tips = 0;
     paneTurn = 0; paintGraph (g);
@@ -292,18 +292,33 @@ void View::paintRuler (G& g)
     for (auto& m : marks) { const float mx = juce::jlimit (18.0f, at.w - 18, xOf ((float) m.second)); const float a = show ? juce::jlimit (0.0f, 1.0f, (std::abs (mx - cx) - w / 2 + 4) / 14) : 1.0f; if (a > 0) say (g, m.first, box (mx, y, 40, 14), 9.4f, ink::text (0.46f * a)); }
     if (show) say (g, f, box (cx, y, w + 10, 14), 9.4f, ink::text (0.95f), J::centred, Weight::semibold);
 }
+/** Les touches au repos sont peintes une fois par taille d'écran, puis gardées en image ; chaque image ne redessine que les touches
+    éclairées (la note chantée, celle sous la souris) et les repères de la gamme. */
 void View::paintPiano (G& g)
 {
-    const float top = at.h - 40, blackH = 21; g.setGradientFill (juce::ColourGradient (hex (ink::paper, 0), 0, top - 14, hex (ink::paper, 0.75f), 0, at.h, false)); g.fillRect (0.0f, top - 14, at.w, 54.0f);
+    const float top = at.h - 40, blackH = 21;
     auto xAt = [&] (double midi) { return xOf ((float) (440 * std::pow (2.0, (midi - 69) / 12))); }; const int hoverKey = inside && mouse.y > top - 60 && hot == "graph" ? (int) std::lround (69 + 12 * std::log2 (hzOf (mouse.x) / 440.0)) : -1; const int voice = p.engine().noteOn (cur >= 0 && s.bands[(size_t) cur].trackExt) ? (int) std::lround (69 + 12 * std::log2 (juce::jmax (1.0f, p.engine().note (cur >= 0 && s.bands[(size_t) cur].trackExt)) / 440.0)) : -1;
     const bool snap = cur >= 0 && s.bands[(size_t) cur].track && s.bands[(size_t) cur].snap; const int allowed = scales::notes (s.root, s.scale, s.custom);
-    for (int m = 4; m < 136; ++m)
+    auto dark = [] (int m) { const int pc = m % 12; return pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10; };
+    auto key = [&] (G& q, int m, float y, float high, float low)
     {
-        const float a = xAt (m - 0.5), b = xAt (m + 0.5); if (b < 0 || a > at.w) continue; const int pc = m % 12; const bool dark = pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10, sung = m == voice, under = m == hoverKey;
-        if (dark) { const Rect r (a + 0.5f, top, b - a - 1, blackH); fill (g, r, 1.4f, linear (r, 180, { { 0, white (sung ? 0.95f : under ? 0.6f : 0.05f) }, { 1, white (sung ? 0.75f : under ? 0.45f : 0.30f) } })); }
-        else { const Rect r (a + 0.5f, top, b - a - 1, 38); fill (g, r, 1.4f, linear (r, 180, { { 0, white (sung ? 0.95f : under ? 0.5f : 0) }, { 1, white (sung ? 0.7f : under ? 0.35f : 0.05f) } })); g.setColour (white (0.22f)); g.fillRect (b - 0.5f, top + 26, 0.8f, 12.0f); }
-        if (snap && (allowed >> pc & 1)) { g.setColour (colour (cur).withAlpha (0.9f)); g.fillRoundedRectangle ({ a + 1, top - 4.5f, juce::jmax (1.5f, b - a - 2), 2.2f }, 1.1f); }
+        const float a = xAt (m - 0.5), b = xAt (m + 0.5); if (b < 0 || a > at.w) return; const Rect r (a + 0.5f, y, b - a - 1, dark (m) ? blackH : 38);
+        fill (q, r, 1.4f, linear (r, 180, { { 0, white (high) }, { 1, white (low) } }));
+    };
+    const float k = scaleOf (g); const size_t which = mirrored ? 1 : 0;
+    if (! keys[which].isValid() || std::abs (k - keysScale[which]) > 0.001f)
+    {
+        keysScale[which] = k; keys[which] = canvas (at.w, 54, k, [&] (G& q)
+        {
+            q.setGradientFill (juce::ColourGradient (hex (ink::paper, 0), 0, 0, hex (ink::paper, 0.75f), 0, 54, false)); q.fillRect (0.0f, 0.0f, at.w, 54.0f);
+            for (int m = 4; m < 136; ++m) { key (q, m, 14, dark (m) ? 0.05f : 0.0f, dark (m) ? 0.30f : 0.05f); if (! dark (m)) { q.setColour (white (0.22f)); q.fillRect (xAt (m + 0.5) - 0.5f, 40.0f, 0.8f, 12.0f); } }
+        });
+        if (! mirrored && ! css::inMemory) keys[which] = juce::NativeImageType().convert (keys[which]);
     }
+    draw (g, keys[which], { 0, top - 14 }, k);
+    if (hoverKey >= 4 && hoverKey < 136 && hoverKey != voice) key (g, hoverKey, top, dark (hoverKey) ? 0.6f : 0.5f, dark (hoverKey) ? 0.45f : 0.35f);
+    if (voice >= 4 && voice < 136) key (g, voice, top, 0.95f, dark (voice) ? 0.75f : 0.7f);
+    if (snap) { g.setColour (colour (cur).withAlpha (0.9f)); for (int m = 4; m < 136; ++m) if (allowed >> (m % 12) & 1) { const float a = xAt (m - 0.5), b = xAt (m + 0.5); if (b >= 0 && a <= at.w) g.fillRect (a + 1, top - 4.5f, juce::jmax (1.5f, b - a - 2), 2.2f); } }
     for (int b = 0; b < kBands; ++b) if (s.bands[(size_t) b].used && (b == cur || sel[(size_t) b])) { const float x = xOf (nodeHz (b)); g.setColour (colour (b)); g.fillEllipse (box (x, top + 15, 6, 6)); }
     if (hoverKey > 0) { const auto t = text::note (hzOf (mouse.x)); const float w = width (t, 9) + 14; const auto r = box (juce::jlimit (w / 2 + 4, at.w - w / 2 - 4, mouse.x), at.h - 8, w, 15); g.setColour (hex (ink::paper, 0.92f)); g.fillRoundedRectangle (r, 5); say (g, t, r, 9, ink::text(), J::centred, Weight::semibold); }
 }

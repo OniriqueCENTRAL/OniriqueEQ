@@ -12,7 +12,7 @@ inline std::atomic<int> accentStamp { 0 };             // une couleur choisie da
 struct Preferences
 {
     bool pre = true, post = true, single = true, preview = true, dismiss = true, hints = true; int side = 1;      // SIDECHAIN : Off, Auto, On
-    float speed = 0.5f, tilt = 4.5f, floor = 90, visibility = 0.5f, contrast = 0.5f, scale = 1.0f; juce::uint32 accent = 0, spectrum = 0;      // 0 : la couleur de départ
+    float speed = 0.5f, tilt = 4.5f, floor = 90, visibility = 0.5f, glass = 0.0f, contrast = 0.5f, scale = 1.0f; juce::uint32 accent = 0, spectrum = 0;      // 0 : la couleur de départ
     bool fresh = false;                 // fresh : aucune couleur encore choisie dans cette version
     void load(); void save() const; bool keep = true;      // keep : faux dans les essais, qui ne doivent rien écrire sur ce PC
 };
@@ -109,7 +109,7 @@ private:
 
     OniriqueEQAudioProcessor& p; std::shared_ptr<void> assets; std::shared_ptr<Cursors> arrows; EngineSettings s; Analyzer pre, post, sideSpectrum;
     int cur = -1, lit = -1, focus = 0, focusLayer = 0, handleLit = -1; std::vector<bool> sel; float span = 12; bool frozen = false, piano = false; Monitor monitor; std::vector<Open> pops; int popAt = 0;
-    std::array<std::array<Trace, 3>, kBands> traces; juce::Image decor[2]; float decorScale[2] {}; double clock = 0, movedAt = 0, restedAt = 0; int resting = -1; bool asleep = false, inMemory = false; float level = 0, peakHold[2] { -100, -100 }; bool clipped = false;
+    std::array<std::array<Trace, 3>, kBands> traces; juce::Image decor[2], keys[2]; float decorScale[2] {}, keysScale[2] {}; double clock = 0, movedAt = 0, restedAt = 0; int resting = -1; bool asleep = false, inMemory = false; float level = 0, peakHold[2] { -100, -100 }; bool clipped = false;
     // un geste sur le graphe
     enum Drag { dNone, dNode, dRange, dLasso, dCreate, dHear, dLow, dHigh, dBoth, dScLow, dScHigh, dScBoth } drag = dNone; Pt from; std::vector<BandSettings> start; int grabbed = -1; float hearQ = 1; Rect lasso; bool moved = false, locked = false, axisX = false;
     std::vector<juce::RangedAudioParameter*> touched; std::unique_ptr<juce::TextEditor> editor; std::function<void (const String&)> editorDone;
@@ -119,7 +119,7 @@ private:
     void applyPreset (const String&);
 
     // ---- Glass.cpp : le verre des petites fenêtres, et l'activation
-    struct Back { juce::Image image; Rect done, asked, last; double made = -1; }; std::vector<Back> backs; struct Pane { Rect r; int depth = 0, order = 0, seen = 0; double made = -1; juce::Image image; Colour tint; float colour = 0, dark = 0; }; std::vector<Pane> panes; int lastPane = -1, paneTurn = 0; double calm = 1, cost = 0.005, tickMs = 0; std::vector<float> near, far, blend; bool mirrored = false;
+    struct Back { juce::Image image; Rect done, asked, last; double made = -1; }; std::vector<Back> backs; struct Pane { Rect r; int depth = 0, order = 0, seen = 0; double made = -1; juce::Image image; Colour tint; float colour = 0, dark = 0, solid = 0; }; std::vector<Pane> panes; int lastPane = -1, paneTurn = 0; double calm = 1, cost = 0.005, tickMs = 0; std::vector<float> near, far, blend; bool mirrored = false;
     const juce::Image& behind (Rect need, int depth);
     void glass (G&, Rect, float radius, Colour tint, float colour, int depth, float dark = 0.52f);
     int accentSeen = accentStamp.load(); license::Status licence; bool licenceSeen = false; void checkLicence(); void paintLicencePill (G&, float left, float right); void popLicence (G&);
