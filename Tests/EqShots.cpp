@@ -9,6 +9,8 @@
 #include <windows.h>
 static void pump (int ms) { const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) ms; while (juce::Time::getMillisecondCounter() < end) { MSG m; while (PeekMessage (&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage (&m); DispatchMessage (&m); } Sleep (1); } }
 
+#include <thread>
+#include <atomic>
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
 
 int main (int argc, char** argv)
@@ -53,9 +55,13 @@ int main (int argc, char** argv)
         }
         if (f[5].contains ("fps"))      // une vraie fenêtre à l'écran : combien d'images par seconde, et combien coûte la plus lente
         {
-            v.showForTest (f[5]); e->setTopLeftPosition (60, 60); e->addToDesktop (juce::ComponentPeer::windowIsTemporary); e->setVisible (true); pump (400); int before = v.frames, last = before; double t0 = juce::Time::getMillisecondCounterHiRes(), prev = t0, slowest = 0, audio = t0; std::vector<double> gaps;
-            while (juce::Time::getMillisecondCounterHiRes() - t0 < 4000) { while (audio < juce::Time::getMillisecondCounterHiRes()) { io.clear(); for (int c = 0; c < 2; ++c) io.copyFrom (c, 0, music, c, at % (music.getNumSamples() - 512), 512); at += 512; p->processBlock (io, midi); audio += 512000 / fs; } MSG m; if (PeekMessage (&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage (&m); DispatchMessage (&m); } else Sleep (1); if (v.frames != last) { const double now = juce::Time::getMillisecondCounterHiRes(); gaps.push_back (now - prev); prev = now; last = v.frames; } }
-            std::sort (gaps.begin(), gaps.end()); for (double q : gaps) slowest = juce::jmax (slowest, q); std::printf ("%s %.1f images/s, 95 %% des images en moins de %.1f ms, la plus lente %.1f ms\n", f[0].toRawUTF8(), (v.frames - before) / 4.0, gaps.empty() ? 0 : gaps[gaps.size() * 95 / 100], slowest); std::fflush (stdout); e.reset(); continue;
+            v.showForTest (f[5]); e->setTopLeftPosition (60, 60); e->addToDesktop (juce::ComponentPeer::windowIsTemporary); e->setVisible (true);
+            // « soft » : sans carte graphique ; « slow3 » : un PC trois fois plus lent (d'autres calculs se partagent le même coeur)
+            if (f[5].contains ("soft")) { auto* w = e->getPeer(); w->setCurrentRenderingEngine (0); std::printf ("[%s] ", w->getAvailableRenderingEngines()[w->getCurrentRenderingEngine()].toRawUTF8()); }
+            std::atomic<bool> busy { true }; std::vector<std::thread> others; const auto all = SetThreadAffinityMask (GetCurrentThread(), f[5].contains ("slow") ? 4 : ~(DWORD_PTR) 0); if (f[5].contains ("slow")) for (int k = f[5].fromFirstOccurrenceOf ("slow", false, false).getIntValue(); --k > 0;) others.emplace_back ([&busy] { SetThreadAffinityMask (GetCurrentThread(), 4); volatile double z = 0; while (busy) z = z + 1; });
+            const juce::ScopeGuard rested { [&] { busy = false; for (auto& t2 : others) t2.join(); if (all != 0) SetThreadAffinityMask (GetCurrentThread(), all); } }; pump (400); int before = v.frames, last = before; double t0 = juce::Time::getMillisecondCounterHiRes(), prev = t0, slowest = 0, audio = t0; std::vector<double> gaps;
+            const bool rest = f[5].contains ("rest"); ULONG64 used = 0; auto cycles = [] { ULONG64 c = 0; QueryThreadCycleTime (GetCurrentThread(), &c); return c; }; const auto tsc0 = __rdtsc(); while (juce::Time::getMillisecondCounterHiRes() - t0 < 4000) { while (! rest && audio < juce::Time::getMillisecondCounterHiRes()) { io.clear(); for (int c = 0; c < 2; ++c) io.copyFrom (c, 0, music, c, at % (music.getNumSamples() - 512), 512); at += 512; p->processBlock (io, midi); audio += 512000 / fs; } MSG m; if (PeekMessage (&m, nullptr, 0, 0, PM_REMOVE)) { const auto c0 = cycles(); TranslateMessage (&m); DispatchMessage (&m); used += cycles() - c0; } else Sleep (1); if (v.frames != last) { const double now = juce::Time::getMillisecondCounterHiRes(); gaps.push_back (now - prev); prev = now; last = v.frames; } }
+            const double part = (double) used / (double) (__rdtsc() - tsc0); std::sort (gaps.begin(), gaps.end()); for (double q : gaps) slowest = juce::jmax (slowest, q); std::printf ("%s %.1f images/s, 95 %% des images en moins de %.1f ms, la plus lente %.1f ms ; %.1f %% d'un coeur, %.2f ms par image\n", f[0].toRawUTF8(), (v.frames - before) / 4.0, gaps.empty() ? 0 : gaps[gaps.size() * 95 / 100], slowest, 100 * part, v.frames == before ? 0 : 4000 * part / (v.frames - before)); std::fflush (stdout); e.reset(); continue;
         }
         v.showForTest (f[5]); play (wait); if (f[5].contains ("credits")) { e->openCredits(); if (auto* c = e->creditsPage()) for (int i = 0; i < 200; ++i) c->tick (0.02f); }
         v.showForTest (f[5].contains ("mouse") ? f[5].fromFirstOccurrenceOf ("mouse", true, false).upToFirstOccurrenceOf (",", false, false) : juce::String());

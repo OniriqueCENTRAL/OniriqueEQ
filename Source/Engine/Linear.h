@@ -6,6 +6,8 @@
 #include <vector>
 #include "Band.h"
 
+#include "Convolver.h"
+
 namespace onirique
 {
 /** Une bande vue par un filtre à phase linéaire ou naturelle : sa courbe analogique, et le canal qu'elle touche. */
@@ -32,7 +34,7 @@ public:
     void prepare (double sampleRate, int quality, int maxBands)
     {
         fs = sampleRate; taps = tapsFor (quality, fs); B = 512 << rate (fs); parts = taps / B; const int M = 2 * taps;
-        big = std::make_unique<juce::dsp::FFT> ((int) std::lround (std::log2 ((double) M))); small = std::make_unique<juce::dsp::FFT> ((int) std::lround (std::log2 (2.0 * B)));
+        big = std::make_unique<Fft> ((int) std::lround (std::log2 ((double) M))); small = std::make_unique<Fft> ((int) std::lround (std::log2 (2.0 * B)));
         curves.assign ((size_t) maxBands, {}); for (auto& c : curves) c.gain.assign (kGrid, 1.0f); powers.assign (kGrid, 1.0); squares.resize (kGrid); for (int i = 0; i < kGrid; ++i) { const double hz = std::pow (0.5 * fs, i / (kGrid - 1.0)); squares[(size_t) i] = hz * hz; }
         for (auto& t : total) t.assign (kGrid, 0.0f); index.resize ((size_t) taps + 1); frac.resize ((size_t) taps + 1);
         const double top = std::log2 (0.5 * fs); for (int i = 0; i <= taps; ++i) { const double p = juce::jlimit (0.0, kGrid - 1.001, std::log2 (juce::jmax (1.0, i * fs / M)) / top * (kGrid - 1)); index[(size_t) i] = (int) p; frac[(size_t) i] = (float) (p - (int) p); }
@@ -89,12 +91,7 @@ private:
     }
     void add (std::vector<C>& to, const std::vector<C>& x, const std::vector<C>& h) noexcept
     {
-        float* o = reinterpret_cast<float*> (to.data()); const int n = 2 * (B + 1);
-        for (int p = 0; p < parts; ++p)
-        {
-            const float *a = reinterpret_cast<const float*> (x.data() + ((head + p) % parts) * (B + 1)), *b = reinterpret_cast<const float*> (h.data() + p * (B + 1));
-            for (int i = 0; i < n; i += 2) { o[i] += a[i] * b[i] - a[i + 1] * b[i + 1]; o[i + 1] += a[i] * b[i + 1] + a[i + 1] * b[i]; }
-        }
+        for (int p = 0; p < parts; ++p) addProduct (to.data(), x.data() + ((head + p) % parts) * (B + 1), h.data() + p * (B + 1), B + 1);
     }
     void draw (CurveOf& c) noexcept      // l'amplitude analogique au carré, sur la grille
     {
@@ -148,7 +145,7 @@ private:
 
     static constexpr int kInverse = 8; Job job[4]; int jobs = 0, units = 0, done = 0; Filter* target = nullptr; std::vector<C> from, to, bitA, bitB;
     double fs = 48000; int taps = 8192, B = 512, parts = 16, at = 0, head = 0, live = 0; bool fresh = true;
-    std::unique_ptr<juce::dsp::FFT> big, small; std::vector<CurveOf> curves; std::vector<double> powers, squares; std::vector<float> total[4], frac, window, block, input[2], output[2]; std::vector<int> index; Filter filters[2]; std::vector<C> line[2], acc[1];
+    std::unique_ptr<Fft> big, small; std::vector<CurveOf> curves; std::vector<double> powers, squares; std::vector<float> total[4], frac, window, block, input[2], output[2]; std::vector<int> index; Filter filters[2]; std::vector<C> line[2], acc[1];
 };
 
 /*  LES FILTRES LONGS : NATURAL PHASE (celui de l'EQ d'origine), et la phase linéaire en Very High (32768, exactement celui de
@@ -166,7 +163,7 @@ public:
     void prepare (Kind k, double sampleRate, int maxBlock, int channelsIn, const std::vector<FirBand>& bands)
     {
         stopThread (3000); kind = k; fs = sampleRate; channels = channelsIn; taps = tapsFor (k, fs); { const juce::SpinLock::ScopedLockType sl (lock); pending = bands; } sent = bands; dirty.store (false);
-        const juce::dsp::ProcessSpec spec { fs, (juce::uint32) juce::jmax (1, maxBlock), (juce::uint32) channels }; swap.setSize (2, juce::jmax (1, maxBlock)); crossed = needsCross (bands); load (bands); straight.prepare (spec); across.prepare (spec); straight.reset(); across.reset(); startThread (juce::Thread::Priority::normal);
+        juce::ignoreUnused (maxBlock); engine.prepare (taps, 1024 * factor (fs), channels); engine.start (build (bands)); startThread (juce::Thread::Priority::normal);
     }
     void release() { stopThread (3000); }
     int getTaps() const noexcept { return taps; }
@@ -177,14 +174,12 @@ public:
     }
     void process (float* const* x, int n) noexcept
     {
-        const bool cross = channels > 1 && crossed.load (std::memory_order_acquire); if (cross) { swap.copyFrom (0, 0, x[1], n); swap.copyFrom (1, 0, x[0], n); }
-        juce::dsp::AudioBlock<float> b (x, (size_t) channels, (size_t) n); juce::dsp::ProcessContextReplacing<float> ctx (b); straight.process (ctx);
-        if (cross) { juce::dsp::AudioBlock<float> s (swap.getArrayOfWritePointers(), 2, (size_t) n); juce::dsp::ProcessContextReplacing<float> cs (s); across.process (cs); b.add (s); }
+        engine.process (x, n);
     }
     /** Les réponses de ces réglages : [0] L et R directs, [1] les croisées. */
     void design (const std::vector<FirBand>& bands, juce::AudioBuffer<float>& direct, juce::AudioBuffer<float>& cross) const
     {
-        const int N = taps, M = N * (kind == natural ? 8 : 4); juce::dsp::FFT fft (juce::roundToInt (std::log2 ((double) M))); using D = std::complex<double>;
+        const int N = taps, M = N * (kind == natural ? 8 : 4); Fft fft (juce::roundToInt (std::log2 ((double) M))); using D = std::complex<double>;
         std::vector<D> h[4]; bool used[4] {}; for (const auto& b : bands) if (b.on) { switch ((Channel) b.channel) { case Channel::left: used[0] = true; break; case Channel::right: used[1] = true; break; case Channel::mid: used[2] = true; break; case Channel::side: used[3] = true; break; case Channel::stereo: default: break; } }
         const bool split = channels > 1 && (used[0] || used[1]), sides = channels > 1 && (used[2] || used[3]);
         for (int k = 0; k < 4; ++k)
@@ -202,35 +197,30 @@ public:
 
 private:
     static bool needsCross (const std::vector<FirBand>& b) noexcept { for (const auto& v : b) if (v.on && v.channel >= (int) Channel::mid) return true; return false; }
-    static std::vector<double> inverse (juce::dsp::FFT& fft, const std::vector<std::complex<double>>& half, int M)
+    static std::vector<double> inverse (Fft& fft, const std::vector<std::complex<double>>& half, int M)
     {
         std::vector<std::complex<float>> in ((size_t) M), o ((size_t) M); for (int k = 0; k <= M / 2; ++k) in[(size_t) k] = std::complex<float> (half[(size_t) k]); for (int k = 1; k < M / 2; ++k) in[(size_t) (M - k)] = std::conj (in[(size_t) k]);
         fft.perform (in.data(), o.data(), true); std::vector<double> r ((size_t) M); for (int n = 0; n < M; ++n) r[(size_t) n] = o[(size_t) n].real(); return r;
     }
-    static void minimum (juce::dsp::FFT& fft, std::vector<std::complex<double>>& H, int M)
+    static void minimum (Fft& fft, std::vector<std::complex<double>>& H, int M)
     {
         std::vector<std::complex<double>> L ((size_t) M); for (int k = 0; k <= M / 2; ++k) L[(size_t) k] = std::log (std::max (1.0e-9, H[(size_t) k].real())); const auto c = inverse (fft, L, M);
         std::vector<std::complex<float>> in ((size_t) M), spec ((size_t) M); in[0] = (float) c[0]; for (int n = 1; n < M / 2; ++n) in[(size_t) n] = (float) (2.0 * c[(size_t) n]); in[(size_t) M / 2] = (float) c[(size_t) M / 2];
         fft.perform (in.data(), spec.data(), false); for (int k = 0; k <= M / 2; ++k) H[(size_t) k] = std::exp (std::complex<double> (spec[(size_t) k]));
     }
-    void time (juce::dsp::FFT& fft, const std::vector<std::complex<double>>& H, int M, int N, float* out) const
+    void time (Fft& fft, const std::vector<std::complex<double>>& H, int M, int N, float* out) const
     {
         const auto h = inverse (fft, H, M);
         if (kind != natural) { const double flat = 0.70; for (int n = 0; n < N; ++n) { const int m = n - N / 2; const double r = std::abs ((double) m) / (double) (N / 2), w = r <= flat ? 1.0 : 0.5 + 0.5 * std::cos (juce::MathConstants<double>::pi * (r - flat) / (1.0 - flat)); out[n] = (float) (h[(size_t) ((m + M) % M)] * w); } return; }
         const int fade = N / 8; for (int n = 0; n < N; ++n) { double w = 1.0; if (n >= N - fade) w = 0.5 + 0.5 * std::cos (juce::MathConstants<double>::pi * (double) (n - (N - fade)) / (double) fade); out[n] = (float) (h[(size_t) n] * w); }
     }
-    void load (const std::vector<FirBand>& b)
-    {
-        juce::AudioBuffer<float> d, c; design (b, d, c); using Conv = juce::dsp::Convolution; const auto wide = channels > 1 ? Conv::Stereo::yes : Conv::Stereo::no;
-        straight.loadImpulseResponse (std::move (d), fs, wide, Conv::Trim::no, Conv::Normalise::no);
-        if (channels > 1 && (needsCross (b) || crossed.load())) { across.loadImpulseResponse (std::move (c), fs, wide, Conv::Trim::no, Conv::Normalise::no); crossed.store (true, std::memory_order_release); }
-    }
+    std::unique_ptr<Convolver::Filter> build (const std::vector<FirBand>& b) const { juce::AudioBuffer<float> d, c; design (b, d, c); return engine.make (d, needsCross (b) ? &c : nullptr); }
     void run() override
     {
         std::vector<FirBand> b (pending.size());
-        while (! threadShouldExit()) { wait (8); if (! dirty.exchange (false, std::memory_order_acquire)) continue; { const juce::SpinLock::ScopedLockType sl (lock); b = pending; } load (b); }
+        while (! threadShouldExit()) { wait (8); engine.sweep(); if (! dirty.exchange (false, std::memory_order_acquire)) continue; { const juce::SpinLock::ScopedLockType sl (lock); b = pending; } engine.send (build (b)); }
     }
-    juce::dsp::Convolution straight { juce::dsp::Convolution::NonUniform { 512 } }, across { juce::dsp::Convolution::NonUniform { 512 } }; juce::AudioBuffer<float> swap;
-    Kind kind = natural; double fs = 48000; int taps = 16384, channels = 2; juce::SpinLock lock; std::vector<FirBand> pending, sent; std::atomic<bool> dirty { false }, crossed { false };
+    Convolver engine;
+    Kind kind = natural; double fs = 48000; int taps = 16384, channels = 2; juce::SpinLock lock; std::vector<FirBand> pending, sent; std::atomic<bool> dirty { false };
 };
 } // namespace onirique

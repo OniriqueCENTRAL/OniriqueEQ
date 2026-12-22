@@ -30,6 +30,8 @@ void blurred (juce::Graphics&, const juce::Path&, float sigma, Colour);
 void shadow (juce::Graphics&, Rect, float radius, float dx, float dy, float blur, float spread, Colour);
 void insetShadow (juce::Graphics&, Rect, float radius, float dx, float dy, float blur, float spread, Colour);
 /** Filet intérieur net. */
+/** Un morceau d'un rail arrondi, arrondi lui aussi quand il touche un bout. Remplace une découpe arrondie, qui coûte cher sous Windows. */
+juce::Path partOf (Rect rail, float radius, Rect part, float own = 0);
 void ring (juce::Graphics&, Rect, float radius, float width, Colour);
 
 enum class Blend { multiply, overlay, softLight };
@@ -53,6 +55,7 @@ void draw (juce::Graphics&, const juce::Image&, Pt at, float scale, float alpha 
 
 /** Les images déjà peintes, partagées par toutes les vues. recall : null si elle n'y est pas. keep : la garde, sous la forme
     que la carte graphique dessine sans la recopier à chaque fois. */
+extern bool inMemory;      // vrai pendant un dessin fait par le processeur : les images gardées restent alors en mémoire, sans aller-retour par la carte graphique
 juce::Image recall (const juce::String& key, float scale);
 juce::Image keep (const juce::String& key, float scale, const juce::Image&);
 

@@ -27,7 +27,7 @@ public:
     String zoneUnder (Pt at2) const { const auto* z = find (at2); return z != nullptr ? z->id : String(); }
     ~View() override;
     void tick (double seconds);
-    void paint (G&) override; int frames = 0;      // frames : compté pour les essais de fluidité
+    void paint (G&) override; int frames = 0; double rhythm() const;      // frames : compté pour les essais de fluidité
     void resized() override;
     void mouseDown (const Mouse&) override; void mouseDrag (const Mouse&) override; void mouseUp (const Mouse&) override; void mouseMove (const Mouse&) override; void mouseExit (const Mouse&) override;
     void mouseDoubleClick (const Mouse&) override; void mouseWheelMove (const Mouse&, const juce::MouseWheelDetails&) override;
@@ -63,7 +63,7 @@ private:
     struct Trace { BandSettings key; bool valid = false; std::vector<float> db; };
     const std::vector<float>& trace (int b, int which, float hz, float gain);      // 0 : au repos, 1 : en ce moment, 2 : RANGE en entier
     void trait (G&, int b, const std::vector<float>& db, Colour, float w, bool dashed);
-    juce::Path pathOf (const std::vector<float>& db, bool closed) const;
+    juce::Path pathOf (const std::vector<float>& db, bool closed) const; std::vector<Pt> thin (const std::vector<float>& heights, float slack) const; std::vector<Pt> pointsOf (const std::vector<float>& db) const; juce::Path between (juce::Path there, const std::vector<float>& back) const;
     void paintGraph (G&); void paintDecor (G&); void paintSpectrum (G&); void paintHeat (G&); void paintBands (G&); void paintSums (G&); void paintNodes (G&); void paintRuler (G&); void paintPiano (G&); void paintScale (G&); void paintCursor (G&); void paintTracking (G&); void paintSideRange (G&); void paintTip (G&);
     void glowLine (G&, const juce::Path&, Colour, float w, float strength);
     void graphDown (const Mouse&); void graphDrag (const Mouse&); void graphUp (const Mouse&);
@@ -109,7 +109,7 @@ private:
 
     OniriqueEQAudioProcessor& p; std::shared_ptr<void> assets; std::shared_ptr<Cursors> arrows; EngineSettings s; Analyzer pre, post, sideSpectrum;
     int cur = -1, lit = -1, focus = 0, focusLayer = 0, handleLit = -1; std::vector<bool> sel; float span = 12; bool frozen = false, piano = false; Monitor monitor; std::vector<Open> pops; int popAt = 0;
-    std::array<std::array<Trace, 3>, kBands> traces; juce::Image decor[2]; float decorScale[2] {}; double clock = 0, movedAt = 0; float level = 0, peakHold[2] { -100, -100 }; bool clipped = false;
+    std::array<std::array<Trace, 3>, kBands> traces; juce::Image decor[2]; float decorScale[2] {}; double clock = 0, movedAt = 0, restedAt = 0; int resting = -1; bool asleep = false, inMemory = false; float level = 0, peakHold[2] { -100, -100 }; bool clipped = false;
     // un geste sur le graphe
     enum Drag { dNone, dNode, dRange, dLasso, dCreate, dHear, dLow, dHigh, dBoth, dScLow, dScHigh, dScBoth } drag = dNone; Pt from; std::vector<BandSettings> start; int grabbed = -1; float hearQ = 1; Rect lasso; bool moved = false, locked = false, axisX = false;
     std::vector<juce::RangedAudioParameter*> touched; std::unique_ptr<juce::TextEditor> editor; std::function<void (const String&)> editorDone;
@@ -119,7 +119,7 @@ private:
     void applyPreset (const String&);
 
     // ---- Glass.cpp : le verre des petites fenêtres, et l'activation
-    struct Back { juce::Image image; std::vector<Rect> done; }; std::vector<Back> backs; struct Pane { Rect r; int depth = 0, made = -99, seen = 0; juce::Image image; Colour tint; float colour = 0, dark = 0; }; std::vector<Pane> panes; int lastPane = -1; std::vector<float> near, far; bool mirrored = false;
+    struct Back { juce::Image image; Rect done, asked, last; double made = -1; }; std::vector<Back> backs; struct Pane { Rect r; int depth = 0, order = 0, seen = 0; double made = -1; juce::Image image; Colour tint; float colour = 0, dark = 0; }; std::vector<Pane> panes; int lastPane = -1, paneTurn = 0; double calm = 1, cost = 0.005, tickMs = 0; std::vector<float> near, far, blend; bool mirrored = false;
     const juce::Image& behind (Rect need, int depth);
     void glass (G&, Rect, float radius, Colour tint, float colour, int depth, float dark = 0.52f);
     int accentSeen = accentStamp.load(); license::Status licence; bool licenceSeen = false; void checkLicence(); void paintLicencePill (G&, float left, float right); void popLicence (G&);

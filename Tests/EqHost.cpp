@@ -171,7 +171,7 @@ int main (int argc, char** argv)
         for (int i = 0; i < 3; ++i)
         {
             const double t0 = juce::Time::getMillisecondCounterHiRes(); auto p = open (a[2], 48000, 512); p->prepareToPlay (48000, 512); const double t1 = juce::Time::getMillisecondCounterHiRes();
-            std::unique_ptr<juce::AudioProcessorEditor> e (p->createEditor()); e->addToDesktop (0); e->setVisible (true); const double t2 = juce::Time::getMillisecondCounterHiRes();
+            std::unique_ptr<juce::AudioProcessorEditor> e (p->createEditorAndMakeActive()); e->addToDesktop (0); e->setVisible (true); const double t2 = juce::Time::getMillisecondCounterHiRes();
             juce::AudioBuffer<float> b (juce::jmax (2, p->getTotalNumInputChannels()), 512); juce::MidiBuffer m; for (int k = 0; k < 40; ++k) { b.clear(); p->processBlock (b, m); juce::MessageManager::getInstance()->runDispatchLoopUntil (15); }
             e.reset(); p->releaseResources(); p.reset(); juce::MessageManager::getInstance()->runDispatchLoopUntil (100); std::printf ("tour %d : charge %.0f ms, fenetre %.0f ms, retire proprement\n", i + 1, t1 - t0, t2 - t1); std::fflush (stdout);
         }

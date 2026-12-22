@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <vector>
+#include "Fft.h"
 
 namespace onirique
 {
@@ -71,7 +72,7 @@ public:
         for (auto& c : ch)
         {
             std::fill (c.up.begin(), c.up.end(), 0.0f); std::fill (c.down.begin(), c.down.end(), 0.0f);
-            c.wait = c.waitDry = c.waitRegion = {}; c.u1.reset(); c.d1.reset(); c.u2.reset(); c.d2.reset(); c.u0 = c.dc = c.dcIn = c.sh = 0; c.upAt = c.downAt = 0;
+            c.wait = c.waitDry = c.waitRegion = {}; c.u1.reset(); c.d1.reset(); c.u2.reset(); c.d2.reset(); c.u0 = c.dc = c.dcIn = c.sh = 0; c.known = -1; c.upAt = c.downAt = 0;
         }
         waitOther = {}; slow = steady = fast = 1e-3; uu = fu = in2 = out2 = 1e-6; slopeNow = 1; makeupNow = 1; for (auto& v : slopes) v = 1; slopeAt = 0; gain = 1; seen = 0; harm = 0;
         heat.store (0.0f);
@@ -156,8 +157,14 @@ public:
 private:
     static constexpr double kPi = 3.14159265358979323846, kLn2 = 0.69314718055994531, kRef = -12.0, kBias = 0.42, kTanh = 0.39693043200507755, kWarm = 1.0 / (1.0 - kTanh * kTanh);
     struct Wait { double b[kDelay] {}; int at = 0; double swap (double v) noexcept { const double o = b[at]; b[at] = v; if (++at >= kDelay) at = 0; return o; } };
-    struct Chan { std::vector<float> up, down; Wait wait, waitDry, waitRegion; int upAt = 0, downAt = 0; double u0 = 0, dc = 0, dcIn = 0, sh = 0; HalfBand u1, d1, u2, d2; };
-    double one (Chan& k, double v, Style style, double slope, double& sUU, double& sFU) noexcept { const double f = adaa (style, k.u0, v); sUU += v * v; sFU += v * f; const double o = f - slope * 0.5 * (v + k.u0); k.u0 = v; return o; }
+    struct Chan { std::vector<float> up, down; Wait wait, waitDry, waitRegion; int upAt = 0, downAt = 0; double u0 = 0, area0 = 0, dc = 0, dcIn = 0, sh = 0; HalfBand u1, d1, u2, d2; int known = -1; };
+    /** La courbe entre le point d'avant et celui-ci. La primitive du point d'avant est déjà connue : on ne la recalcule pas. */
+    static double adaa (Chan& k, Style s, double v) noexcept
+    {
+        const double d = v - k.u0; if (std::abs (d) < 1e-3) { k.known = -1; return shape (s, 0.5 * (k.u0 + v)); }
+        const double before = k.known == (int) s ? k.area0 : primitive (s, k.u0), now = primitive (s, v); k.area0 = now; k.known = (int) s; return (now - before) / d;
+    }
+    double one (Chan& k, double v, Style style, double slope, double& sUU, double& sFU) noexcept { const double f = adaa (k, style, v); sUU += v * v; sFU += v * f; const double o = f - slope * 0.5 * (v + k.u0); k.u0 = v; return o; }
     double quick (Chan& k, double u, Style style, double slope, double& sUU, double& sFU) noexcept
     {
         if (fast4 == 0) return one (k, u, style, slope, sUU, sFU);
@@ -173,17 +180,13 @@ private:
         const float* past = k.up.data() + k.upAt; const int N = kTaps * L; float out = 0;
         for (int p = 0; p < L; ++p)
         {
-            const float* h = phases.data() + p * kTaps; float s[8] {};
-            for (int i = 0; i < kTaps; i += 8) for (int j = 0; j < 8; ++j) s[j] += h[i + j] * past[i + j];
-            const double v = (double) (s[0] + s[1] + s[2] + s[3]) + (s[4] + s[5] + s[6] + s[7]), f = adaa (style, k.u0, v);
+            const float* h = phases.data() + p * kTaps; const double v = dot (h, past, kTaps), f = adaa (k, style, v);
             sUU += v * v; sFU += v * f;
             const float o = (float) (f - slope * 0.5 * (v + k.u0)); k.u0 = v;
             k.down[(size_t) k.downAt] = k.down[(size_t) (k.downAt + N)] = o; if (++k.downAt >= N) k.downAt = 0;
             if (p == 0)      // la sortie tombe pile sur un échantillon : 64 de retard, ni plus ni moins
             {
-                const float *q = k.down.data() + k.downAt, *c = proto.data() + 1; float t[8] {};
-                for (int i = 0; i < N; i += 8) for (int j = 0; j < 8; ++j) t[j] += c[i + j] * q[i + j];
-                out = (t[0] + t[1] + t[2] + t[3] + t[4] + t[5] + t[6] + t[7]) / (float) L;
+                const float *q = k.down.data() + k.downAt, *c = proto.data() + 1; out = dot (c, q, N) / (float) L;
             }
         }
         return out;

@@ -310,16 +310,17 @@ static void engineTests()
         check (! bad, "60 réglages au hasard (tout mélangé) : aucun nombre invalide, crête", dB (top), "dBFS");
     }
 }
+static int cpuBlock = 128;
 static void cpuTests()
 {
-    std::puts ("\n== CHARGE (un coeur, 48 kHz, blocs de 128) ==");
-    auto time = [] (const char* name, std::function<void (EngineSettings&)> set, double limit)
+    std::printf ("\n== CHARGE (un coeur, 48 kHz, blocs de %d) ==\n", cpuBlock);
+    const int N = cpuBlock; auto time = [N] (const char* name, std::function<void (EngineSettings&)> set, double limit)
     {
-        Rig r (48000); set (r.s); r.start (128); auto x = noise (48000 * 3, 0.1f); r.play (x, 128); const int n = x.getNumSamples(); double worst = 0; const auto t0 = std::chrono::steady_clock::now(); for (int i = 0; i + 128 <= n; i += 128) { const auto a = std::chrono::steady_clock::now(); juce::AudioBuffer<float> v (x.getArrayOfWritePointers(), 2, i, 128); r.e.process (v, r.s); worst = std::max (worst, std::chrono::duration<double> (std::chrono::steady_clock::now() - a).count()); } const double s = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count(); char t[120]; std::snprintf (t, 120, "%s (pire bloc : %.0f %%)", name, worst / (128 / 48000.0) * 100); check (s / 3 * 100 < limit, t, s / 3 * 100, "%");
+        Rig r (48000); set (r.s); r.start (N); auto x = noise (48000 * 3, 0.1f); r.play (x, N); const int n = x.getNumSamples(); double worst = 0; const auto t0 = std::chrono::steady_clock::now(); for (int i = 0; i + N <= n; i += N) { const auto a = std::chrono::steady_clock::now(); juce::AudioBuffer<float> v (x.getArrayOfWritePointers(), 2, i, N); r.e.process (v, r.s); worst = std::max (worst, std::chrono::duration<double> (std::chrono::steady_clock::now() - a).count()); } const double s = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count(); char t[120]; std::snprintf (t, 120, "%s (pire bloc : %.0f %%)", name, worst / (N / 48000.0) * 100); check (s / 3 * 100 < limit, t, s / 3 * 100, "%");
     };
     time ("vide", [] (EngineSettings&) {}, 1); time ("8 cloches", [] (EngineSettings& s) { for (int i = 0; i < 8; ++i) s.bands[(size_t) i] = bell (100.0f * (i + 1), 3); }, 2); time ("24 bandes à 48 dB/oct", [] (EngineSettings& s) { for (int i = 0; i < 24; ++i) { s.bands[(size_t) i] = bell (100.0f * (i + 1), 3); s.bands[(size_t) i].slope = 48; } }, 10); time ("24 dynamiques", [] (EngineSettings& s) { for (int i = 0; i < 24; ++i) { s.bands[(size_t) i] = bell (100.0f * (i + 1), 3); s.bands[(size_t) i].dyn = true; } }, 20);
     time ("spectral, 1 bande", [] (EngineSettings& s) { s.bands[0] = bell (1000, 0, 0.5f); s.bands[0].dyn = s.bands[0].spectral = true; }, 10); time ("spectral, 8 bandes", [] (EngineSettings& s) { for (int i = 0; i < 8; ++i) { s.bands[(size_t) i] = bell (200.0f * (i + 1), 0, 0.5f); s.bands[(size_t) i].dyn = s.bands[(size_t) i].spectral = true; } }, 25); time ("split", [] (EngineSettings& s) { s.bands[0] = bell (1000, 4); s.bands[0].layer = 1; }, 12); time ("suivi de hauteur", [] (EngineSettings& s) { s.bands[0] = bell (1000, 4); s.bands[0].track = true; }, 10); time ("saturation x3", [] (EngineSettings& s) { for (int i = 0; i < 3; ++i) { s.bands[(size_t) i] = bell (1000, 4); s.bands[(size_t) i].sat = true; } }, 15); time ("saturation HQ x3", [] (EngineSettings& s) { s.hq = true; for (int i = 0; i < 3; ++i) { s.bands[(size_t) i] = bell (1000, 4); s.bands[(size_t) i].sat = true; } }, 40);
-    const char* q[] { "Low", "Medium", "High", "Very High", "Maximum" }; for (int k = 0; k < 5; ++k) time (q[k], [=] (EngineSettings& s) { s.phase = 2; s.quality = k; for (int i = 0; i < 6; ++i) s.bands[(size_t) i] = bell (200.0f * (i + 1), 3); }, 25); time ("Medium, 4 dynamiques", [] (EngineSettings& s) { s.phase = 2; for (int i = 0; i < 4; ++i) { s.bands[(size_t) i] = bell (200.0f * (i + 1), 3); s.bands[(size_t) i].dyn = true; } }, 25); time ("High, 4 dynamiques + M/S", [] (EngineSettings& s) { s.phase = 2; s.quality = 2; for (int i = 0; i < 4; ++i) { s.bands[(size_t) i] = bell (200.0f * (i + 1), 3); s.bands[(size_t) i].dyn = true; s.bands[(size_t) i].channel = i; } }, 40);
+    const char* q[] { "Low", "Medium", "High", "Very High", "Maximum" }; for (int k = 0; k < 5; ++k) time (q[k], [=] (EngineSettings& s) { s.phase = 2; s.quality = k; for (int i = 0; i < 6; ++i) s.bands[(size_t) i] = bell (200.0f * (i + 1), 3); }, 25); time ("Natural", [] (EngineSettings& s) { s.phase = 1; for (int i = 0; i < 6; ++i) s.bands[(size_t) i] = bell (200.0f * (i + 1), 3); }, 25); time ("Medium, 4 dynamiques", [] (EngineSettings& s) { s.phase = 2; for (int i = 0; i < 4; ++i) { s.bands[(size_t) i] = bell (200.0f * (i + 1), 3); s.bands[(size_t) i].dyn = true; } }, 25); time ("High, 4 dynamiques + M/S", [] (EngineSettings& s) { s.phase = 2; s.quality = 2; for (int i = 0; i < 4; ++i) { s.bands[(size_t) i] = bell (200.0f * (i + 1), 3); s.bands[(size_t) i].dyn = true; s.bands[(size_t) i].channel = i; } }, 40);
 }
 
 // ---- l'ancien moteur et le nouveau, côte à côte
@@ -349,6 +350,36 @@ void oldEngine()
 }
 }
 
+/** La FFT vectorielle : même résultat que celle de JUCE, et combien de fois plus vite. */
+static void fftTests()
+{
+    using C = std::complex<float>; juce::Random rnd (7);
+    { std::vector<float> x (100003), l (x), e (x); double dl = 0, de = 0; for (auto& v : x) v = std::pow (10.0f, rnd.nextFloat() * 14 - 9); onirique::decibels (x.data(), l.data(), (int) x.size()); for (size_t i = 0; i < x.size(); ++i) dl = juce::jmax (dl, std::abs (l[i] - 20 * std::log10 ((double) x[i]))); for (auto& v : x) v = rnd.nextFloat() * 100 - 80; onirique::exponential (x.data(), e.data(), (int) x.size()); for (size_t i = 0; i < x.size(); ++i) de = juce::jmax (de, std::abs (e[i] / std::exp ((double) x[i]) - 1)); check (dl < 1e-4, "logarithme rapide, ecart le plus grand", dl, "dB"); check (de < 1e-6, "exponentielle rapide, ecart relatif le plus grand", de); }
+    for (int order = 5; order <= 16; ++order)
+    {
+        const int n = 1 << order; juce::dsp::FFT old (order); onirique::Fft now (order); std::vector<C> x ((size_t) n), a (x), b (x), back (x); for (auto& v : x) v = { rnd.nextFloat() * 2 - 1, rnd.nextFloat() * 2 - 1 };
+        auto far = [] (const float* p, const float* q, int m) { double e = 0, s = 0; for (int i = 0; i < m; ++i) { e += juce::square ((double) p[i] - q[i]); s += juce::square ((double) q[i]); } return 10 * std::log10 (e / s + 1e-30); };
+        old.perform (x.data(), a.data(), false); now.perform (x.data(), b.data(), false); const double e1 = far ((float*) b.data(), (float*) a.data(), 2 * n); now.perform (b.data(), back.data(), true); const double e2 = far ((float*) back.data(), (float*) x.data(), 2 * n);
+        std::vector<float> r ((size_t) n * 2 + 2, 0.0f), q (r), o (r); for (int i = 0; i < n; ++i) r[(size_t) i] = q[(size_t) i] = o[(size_t) i] = rnd.nextFloat() * 2 - 1;
+        old.performRealOnlyForwardTransform (r.data(), true); now.performRealOnlyForwardTransform (q.data(), true); const double e3 = far (q.data(), r.data(), n + 2); now.performRealOnlyInverseTransform (q.data()); const double e4 = far (q.data(), o.data(), n);
+        const int turns = juce::jmax (4, (1 << 21) / n); auto time = [&] (auto& f) { double best = 1e9; for (int k = 0; k < 5; ++k) { const double t = juce::Time::getMillisecondCounterHiRes(); for (int i = 0; i < turns; ++i) { std::copy (o.begin(), o.end(), q.begin()); f.performRealOnlyForwardTransform (q.data(), true); f.performRealOnlyInverseTransform (q.data()); } best = juce::jmin (best, juce::Time::getMillisecondCounterHiRes() - t); } return best * 1000 / turns; };
+        const double t0 = time (old), t1 = time (now); check (e1 < -115 && e2 < -115 && e3 < -115 && e4 < -115, ("FFT " + juce::String (n) + " : aller-retour " + juce::String (t0, 1) + " us avant, " + juce::String (t1, 1) + " us maintenant (x" + juce::String (t0 / t1, 1) + "), ecart").toRawUTF8(), juce::jmax (e1, e2, e3, e4), "dB");
+    }
+}
+
+/** La convolution : comparée au calcul direct, avec des blocs de toutes les tailles, en stéréo croisée, puis pendant un changement de filtre. */
+static void convolverTests()
+{
+    juce::Random rnd (3); for (int taps : { 1024, 3000, 16384 }) for (int part : { 1024, 2048 })
+    {
+        const int n = 24000; juce::AudioBuffer<float> d (2, taps), k (2, taps), x (2, n), y (2, n); for (int c = 0; c < 2; ++c) { for (int i = 0; i < taps; ++i) { const float e = std::exp (-5.0f * (float) i / (float) taps) * 0.05f; d.setSample (c, i, e * (rnd.nextFloat() * 2 - 1)); k.setSample (c, i, e * (rnd.nextFloat() * 2 - 1)); } for (int i = 0; i < n; ++i) x.setSample (c, i, rnd.nextFloat() * 2 - 1); }
+        y.makeCopyOf (x); onirique::Convolver e; e.prepare (taps, part, 2); e.start (e.make (d, &k)); const int sizes[] { 1, 7, 32, 64, 100, 128, 511, 1024, 1500 };
+        for (int i = 0, q = 0; i < n; ++q) { const int m = juce::jmin (n - i, sizes[rnd.nextInt (9)]); if (q == 12) e.send (e.make (d, &k)); float* p[2] { y.getWritePointer (0, i), y.getWritePointer (1, i) }; e.process (p, m); i += m; }
+        double err = 0, ref = 0; for (int i = 0; i < n; i += 37) for (int c = 0; c < 2; ++c) { double v = 0; for (int j = 0; j < taps && j <= i; ++j) v += (double) d.getSample (c, j) * x.getSample (c, i - j) + (double) k.getSample (c, j) * x.getSample (1 - c, i - j); err += juce::square (v - y.getSample (c, i)); ref += v * v; }
+        check (err < ref * 1e-11, ("convolution, " + juce::String (taps) + " points, blocs de " + juce::String (part) + " : ecart avec le calcul direct").toRawUTF8(), 10 * std::log10 (err / ref + 1e-30), "dB");
+    }
+}
+
 int main (int argc, char** argv)
 {
     const juce::String w = argc > 1 ? argv[1] : "tout"; auto want = [&] (const char* n) { return w == "tout" || w == n; };
@@ -359,6 +390,6 @@ int main (int argc, char** argv)
     if (want ("split")) splitTests();
     if (want ("hauteur")) pitchTests();
     if (want ("moteur")) engineTests(); if (want ("avant")) oldEngine();
-    if (want ("charge")) cpuTests();
+    if (argc > 2) cpuBlock = juce::String (argv[2]).getIntValue(); if (want ("fft")) fftTests(); if (want ("conv")) convolverTests(); if (want ("charge")) cpuTests();
     std::printf ("\n%d mesures, %d échec(s)\n", checks, failures); return failures > 0;
 }

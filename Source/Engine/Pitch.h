@@ -5,6 +5,8 @@
 #include <vector>
 #include "../DSP/Biquad.h"
 
+#include "Fft.h"
+
 namespace onirique
 {
 /*  LA NOTE JOUÉE, avec 2048 échantillons d'avance (à 44,1 / 48 kHz) : le suivi « Precise ».
@@ -131,7 +133,7 @@ private:
     Biquad aaFull[1], aaLow[2]; std::vector<float> high, low, work, nsdf; std::array<float, 2048> sums {};
     int wHigh = 0, wLow = 0, pHigh = 0, pLow = 0, toHop = 256, at = 0, frames = 0, pendingCount = 0; std::array<Frame, kFrames> path {};
     float note = 0, pending = 0, dc = 0; bool on = false, quiet = true;
-    juce::dsp::FFT fft10 { 10 }, fft11 { 11 };
+    Fft fft10 { 10 }, fft11 { 11 };
 };
 
 /** Les gammes de SNAP, en masques de douze notes (bit 0 : la fondamentale). */

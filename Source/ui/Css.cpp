@@ -124,6 +124,13 @@ void insetShadow (Graphics& g, Rect r, float radius, float dx, float dy, float b
     blurred (g, p, blur * 0.5f, c);
 }
 
+Path partOf (Rect rail, float radius, Rect part, float own)
+{
+    Path q; auto f = part.getIntersection (rail); if (f.getWidth() < 0.05f || f.getHeight() < 0.05f) return q; const float most = std::min (f.getWidth(), f.getHeight()) / 2, L = f.getX() - rail.getX(), R = rail.getRight() - f.getRight(), T = f.getY() - rail.getY(), B = rail.getBottom() - f.getBottom();
+    auto corner = [&] (float x, float y) { return std::min (most, std::max (own, radius - std::max (x, y))); }; const float a = corner (L, T), b = corner (R, T), c = corner (R, B), d = corner (L, B), k = 0.4477f;
+    q.startNewSubPath (f.getX() + a, f.getY()); q.lineTo (f.getRight() - b, f.getY()); q.cubicTo (f.getRight() - b * k, f.getY(), f.getRight(), f.getY() + b * k, f.getRight(), f.getY() + b); q.lineTo (f.getRight(), f.getBottom() - c); q.cubicTo (f.getRight(), f.getBottom() - c * k, f.getRight() - c * k, f.getBottom(), f.getRight() - c, f.getBottom());
+    q.lineTo (f.getX() + d, f.getBottom()); q.cubicTo (f.getX() + d * k, f.getBottom(), f.getX(), f.getBottom() - d * k, f.getX(), f.getBottom() - d); q.lineTo (f.getX(), f.getY() + a); q.cubicTo (f.getX(), f.getY() + a * k, f.getX() + a * k, f.getY(), f.getX() + a, f.getY()); q.closeSubPath(); return q;
+}
 void ring (Graphics& g, Rect r, float radius, float width, Colour c) { g.setColour (c); g.drawRoundedRectangle (r.reduced (width * 0.5f), std::max (0.0f, radius - width * 0.5f), width); }
 
 //==============================================================================
@@ -197,7 +204,7 @@ struct Assets
     Image keep (const String& key, const Image& in)
     {
         const auto size = [] (const Image& i) { return (size_t) i.getWidth() * (size_t) i.getHeight(); };
-        Image im = NativeImageType().convert (in); pixels += size (im); if (auto& k = kept[key]; k.image.isValid()) pixels -= size (k.image); kept[key] = { im, ++clock };
+        Image im = inMemory ? in : NativeImageType().convert (in); pixels += size (im); if (auto& k = kept[key]; k.image.isValid()) pixels -= size (k.image); kept[key] = { im, ++clock };
         while (pixels > 40000000 && kept.size() > 1)                     // au-delà, la plus anciennement servie s'en va
         {
             auto old = kept.begin(); for (auto i = kept.begin(); i != kept.end(); ++i) if (i->second.used < old->second.used) old = i;
@@ -208,7 +215,8 @@ struct Assets
 };
 }
 std::shared_ptr<void> holdAssets() { return std::make_shared<SharedResourcePointer<Assets>>(); }
-static String keyed (const String& key, float scale) { return key + "@" + String (scale, 2); }
+bool inMemory = false;
+static String keyed (const String& key, float scale) { return key + (inMemory ? "#" : "@") + String (scale, 2); }
 Image recall (const String& key, float scale) { SharedResourcePointer<Assets> a; return a->recall (keyed (key, scale)); }
 Image keep (const String& key, float scale, const Image& i) { SharedResourcePointer<Assets> a; return a->keep (keyed (key, scale), i); }
 float density (const Component& c) { const auto* p = c.getPeer(); return Component::getApproximateScaleFactorForComponent (&c) * (p != nullptr ? (float) p->getPlatformScaleFactor() : 1.0f); }

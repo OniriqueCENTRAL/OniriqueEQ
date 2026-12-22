@@ -50,19 +50,25 @@ void View::measure()
 void View::resized() { for (auto& d : decor) d = {}; backs.clear(); for (auto& t : traces) for (auto& u : t) u.valid = false; measure(); }
 
 void View::tick (double seconds)
-{
+{ 
+    const double began = juce::Time::getMillisecondCounterHiRes(); const juce::ScopeGuard timed { [&] { tickMs = juce::Time::getMillisecondCounterHiRes() - began; } };
     dt = juce::jlimit (0.001f, 0.1f, (float) (seconds - clock)); clock = seconds; const auto before = s; p.read (s); auto& e = p.engine();
     if (cur >= 0 && ! s.bands[(size_t) cur].used) cur = -1; for (int b = 0; b < kBands; ++b) if (! s.bands[(size_t) b].used) sel[(size_t) b] = false;
     if (cur < 0) for (int b = 0; b < kBands; ++b) if (sel[(size_t) b]) cur = b;
     const double rate = p.getSampleRate(); pre.setRate (rate); post.setRate (rate); sideSpectrum.setRate (rate);
-    pre.pull (e.pre[0], e.pre[1]); post.pull (e.post[0], e.post[1]); sideSpectrum.pull (e.side, e.side);
+    const bool sideOn = prefs.side == 2 || (prefs.side == 1 && cur >= 0 && (s.bands[(size_t) cur].scExt || s.bands[(size_t) cur].trackExt));
+    if (prefs.pre) pre.pull (e.pre[0], e.pre[1]); else { pre.drop (e.pre[0]); pre.drop (e.pre[1]); } if (prefs.post) post.pull (e.post[0], e.post[1]); else { post.drop (e.post[0]); post.drop (e.post[1]); } if (sideOn) sideSpectrum.pull (e.side, e.side); else sideSpectrum.drop (e.side);
     const int ch = activeChannel(); if (! frozen) { pre.update (focus ? focus : ch, prefs.speed, prefs.tilt, dt); post.update (focus ? focus : ch, prefs.speed, prefs.tilt, dt); sideSpectrum.update (0, prefs.speed, prefs.tilt, dt); }
     float peak = 0; for (int c = 0; c < 2; ++c) peak = juce::jmax (peak, e.peak[c].exchange (0.0f)); const float db = juce::Decibels::gainToDecibels (peak, -100.0f); level = db > level ? db : level + (db - level) * (1 - std::exp (-dt / 0.35f)); if (level < -99.5f) level = -100;
     if (accentSeen != accentStamp.load()) { accentSeen = accentStamp.load(); if (prefs.keep) { Preferences q; q.load(); prefs.accent = q.accent; prefs.spectrum = q.spectrum; } }
     if (++historyTick >= 8) { historyTick = 0; p.history.poll(); canUndoNow = p.history.canUndo(); canRedoNow = p.history.canRedo(); if (++licenceTick % 8 == 1) checkLicence(); }
     bool live = false; for (int b = 0; b < kBands && ! live; ++b) { const auto& v = s.bands[(size_t) b]; live = v.active() && (v.dynamic() || v.track || v.saturates()); }
-    if (busy || holding() || drag != dNone || clock - movedAt < 1.2 || ! post.silent() || ! pre.silent() || (live && level > -99) || showing (pInstances) || std::memcmp (&before, &s, sizeof s) != 0) { busy = false; repaint(); }
-    else if (historyTick == 0) repaint();
+    if (busy || holding() || drag != dNone || clock - movedAt < 1.2 || ! post.silent() || ! pre.silent() || (live && level > -99) || showing (pInstances) || std::memcmp (&before, &s, sizeof s) != 0) { busy = asleep = false; repaint(); }
+    else
+    {
+        asleep = true; // au repos, la fenêtre ne coûte rien : elle ne se repeint que si quelque chose de visible a changé
+        const int now = (canUndoNow ? 1 : 0) | (canRedoNow ? 2 : 0) | (p.sidechainLive.load() ? 4 : 0) | ((int) licence.state << 3); if (now != resting || clock - restedAt > 2.0) { resting = now; restedAt = clock; repaint(); }
+    }
 }
 
 //==============================================================================
@@ -88,31 +94,63 @@ const std::vector<float>& View::trace (int b, int which, float hz, float gain)
     for (int i = 0; i < n; ++i) { const double f = i == mine ? (double) hz : 10.0 * std::pow (3000.0, (double) i / (n - 1)); t.db[(size_t) i] = (float) juce::jlimit (-160.0, 60.0, 10 * std::log10 (std::norm (c.analog (f)) + 1e-18)); }
     return t.db;
 }
+/** Le tracé d'une courbe. Les points alignés ne servent à rien : on ne garde que ceux qui s'écartent de la corde de plus d'un
+    vingtième de pixel. Le dessin est le même, avec cinq à dix fois moins de points à remplir et à tracer. */
+std::vector<Pt> View::thin (const std::vector<float>& heights, float slack) const
+{
+    const int n = (int) heights.size(); const float dx = at.w / (float) (n - 1); std::vector<Pt> q; q.reserve (160); int last = 0; float y0 = heights[0], lo = -1e9f, hi = 1e9f; q.push_back ({ 0, y0 });
+    for (int i = 1; i < n; ++i)
+    {
+        // le faisceau des pentes qui passent encore assez près de tous les points sautés
+        const float y = heights[(size_t) i], run = (float) (i - last), slope = (y - y0) / run;
+        if (slope < lo || slope > hi) { last = i - 1; y0 = heights[(size_t) last]; q.push_back ({ (float) last * dx, y0 }); lo = y - y0 - slack; hi = y - y0 + slack; continue; }
+        lo = juce::jmax (lo, slope - slack / run); hi = juce::jmin (hi, slope + slack / run);
+    }
+    q.push_back ({ at.w, heights.back() }); return q;
+}
+std::vector<Pt> View::pointsOf (const std::vector<float>& db) const { std::vector<float> h (db.size()); for (size_t i = 0; i < h.size(); ++i) h[i] = juce::jlimit (-60.0f, at.h + 60, yOf (db[i])); return thin (h, mirrored ? 0.4f : 0.05f); }
 juce::Path View::pathOf (const std::vector<float>& db, bool closed) const
 {
-    juce::Path q; const int n = (int) db.size(); const float dx = at.w / (float) (n - 1), low = at.h + 60; q.preallocateSpace (3 * n + 20); if (closed) q.startNewSubPath (0, at.zero); bool open = closed;
-    for (int i = 0; i < n; ++i) { const float y = juce::jlimit (-60.0f, low, yOf (db[(size_t) i])), x = (float) i * dx; if (! open) { q.startNewSubPath (x, y); open = true; } else q.lineTo (x, y); }
-    if (closed) { q.lineTo (at.w, at.zero); q.closeSubPath(); } return q;
+    const auto k = pointsOf (db); juce::Path q; q.preallocateSpace (3 * (int) k.size() + 12); if (closed) { q.startNewSubPath (0, at.zero); q.lineTo (k[0]); } else q.startNewSubPath (k[0]);
+    for (size_t i = 1; i < k.size(); ++i) q.lineTo (k[i]); if (closed) { q.lineTo (at.w, at.zero); q.closeSubPath(); } return q;
 }
+/** La surface entre deux courbes : l'aller par l'une, le retour par l'autre. */
+juce::Path View::between (juce::Path there, const std::vector<float>& back) const { const auto k = pointsOf (back); for (size_t i = k.size(); i-- > 0;) there.lineTo (k[i]); there.closeSubPath(); return there; }
+
 /** Le trait d'une bande : il s'efface là où elle ne fait plus rien, au lieu de courir sur la ligne 0. */
 void View::trait (G& g, int b, const std::vector<float>& db, Colour c, float w, bool dashed)
 {
     const int n = (int) db.size(); int a = 0, z = n - 1; while (a < n - 1 && std::abs (db[(size_t) a]) < 0.12f) ++a; while (z > a && std::abs (db[(size_t) z]) < 0.12f) --z; const float dx = at.w / (float) (n - 1), x = xOf (nodeHz (b)), l = juce::jmin (x - 4, (float) a * dx), r = juce::jmax (x + 4, (float) z * dx), wide = 150;
     juce::ColourGradient k (c.withAlpha (a == 0 ? c.getFloatAlpha() : 0.0f), l - 20, 0, c.withAlpha (z == n - 1 ? c.getFloatAlpha() : 0.0f), r + 20, 0, false); const float t = r - l + 40; if (a > 0) k.addColour (juce::jlimit (0.001f, 0.49f, juce::jmin (wide, (x - l) * 0.7f) / t), c); if (z < n - 1) k.addColour (juce::jlimit (0.51f, 0.999f, 1 - juce::jmin (wide, (r - x) * 0.7f) / t), c);
-    auto q = pathOf (db, false); if (dashed) { juce::Path d; const float dash[2] { 6.0f, 4.5f }; juce::PathStrokeType (w).createDashedStroke (d, q, dash, 2); g.setGradientFill (k); g.fillPath (d); } else { g.setGradientFill (k); g.strokePath (q, juce::PathStrokeType (w)); }
+    // seulement là où il se voit ; les pointillés sont de petits segments d'un même tracé, bien plus légers que des contours remplis
+    const auto pts = pointsOf (db); juce::Path q; const float from = l - 20, to = r + 20, on = 6.0f, off = 4.5f; bool pen = false; float left = dashed ? on - std::fmod (juce::jmax (0.0f, from), on + off) : 1e9f; bool ink = true; if (dashed && left <= 0) { left += off; ink = false; }
+    for (size_t i = 1; i < pts.size(); ++i)
+    {
+        Pt a1 = pts[i - 1]; const Pt b1 = pts[i]; if (b1.x < from || a1.x > to) continue; float len = a1.getDistanceFrom (b1); if (len < 1e-4f) continue; const Pt u = (b1 - a1) / len; if (dashed && a1.x < from && u.x > 0) { const float cut = (from - a1.x) / u.x; a1 += u * cut; len -= cut; }
+        while (len > 0) { const float step = juce::jmin (len, left); if (ink) { if (! pen) { q.startNewSubPath (a1); pen = true; } q.lineTo (a1 + u * step); } a1 += u * step; len -= step; left -= step; if (left <= 1e-4f) { ink = ! ink; pen = false; left = ink ? on : off; } if (a1.x > to) break; }
+    }
+    if (! q.isEmpty()) { g.setGradientFill (k); g.strokePath (q, juce::PathStrokeType (w)); }
 }
 void View::glowLine (G& g, const juce::Path& q, Colour c, float w, float strength)
 {
-    if (strength > 0) for (auto& k : { std::pair<float, float> { 7.0f, 0.045f }, { 4.2f, 0.075f }, { 2.3f, 0.15f } }) { g.setColour (c.withMultipliedAlpha (k.second * strength)); g.strokePath (q, juce::PathStrokeType (w * k.first, juce::PathStrokeType::curved)); }
-    g.setColour (c); g.strokePath (q, juce::PathStrokeType (w, juce::PathStrokeType::curved));
+    if (strength > 0) for (auto& k : { std::pair<float, float> { 7.0f, 0.045f }, { 4.2f, 0.075f }, { 2.3f, 0.15f } }) { g.setColour (c.withMultipliedAlpha (k.second * strength)); g.strokePath (q, juce::PathStrokeType (w * k.first)); }
+    g.setColour (c); g.strokePath (q, juce::PathStrokeType (w));
 }
 
 //==============================================================================
+/** Le temps entre deux images. Il s'adapte au PC et à l'écran : l'interface prend au plus un tiers du temps de la fenêtre (la
+    moitié pendant un geste), pour que le DAW reste vif. Un PC rapide suit un écran à 100, 144 ou 200 Hz ; un PC lent descend
+    en douceur, sans jamais passer sous 12 images par seconde. */
+double View::rhythm() const { if (asleep) return 1.0 / 30; return juce::jlimit (1.0 / 150, 1.0 / 12, cost * (drag != dNone ? 2.0 : 3.0)); }
+
 void View::paint (G& g)
-{
+{ 
+    const double began = juce::Time::getMillisecondCounterHiRes(); const juce::ScopeGuard timed { [&] { const double ms = juce::Time::getMillisecondCounterHiRes() - began + tickMs; cost += (juce::jmin (0.1, ms * 0.001) - cost) * 0.08; calm = juce::jlimit (1.0, 3.0, cost / 0.005); } };
+    // sans carte graphique, tout reste en mémoire ; avec elle, les images fixes y restent
+    const bool memory = dynamic_cast<juce::LowLevelGraphicsSoftwareRenderer*> (&g.getInternalContext()) != nullptr; if (memory != inMemory) { inMemory = memory; decor[0] = {}; panes.clear(); } css::inMemory = memory; const juce::ScopeGuard back { [] { css::inMemory = false; } };
     ++frames;
     zones.clear(); measure(); tips = 0;
-    for (auto& b : backs) b.done.clear(); paintGraph (g);
+    paneTurn = 0; paintGraph (g);
     paintFocus (g); paintHeader (g); paintCard (g); paintPops (g); paintTip (g);
     if (drag == dLasso && moved) { g.setColour (accent().withAlpha (0.10f)); g.fillRect (lasso); g.setColour (accent().withAlpha (0.7f)); g.drawRect (lasso, 1.0f); }
 }
@@ -138,6 +176,7 @@ void View::paintDecor (G& g)
                 fill (q, { x - 0.5f, 34, 1, at.h - 60 }, 0, linear ({ x - 0.5f, 34, 1, at.h - 60 }, 180, { { 0, white (0) }, { 0.12f, white (a * 0.55f) }, { 0.35f, white (a) }, { 1, white (a * 0.45f) } }));
             }
         });
+        if (! mirrored && ! css::inMemory) decor[which] = juce::NativeImageType().convert (decor[which]);      // une fois pour toutes dans la carte graphique
     }
     draw (g, decor[which], { 0, 0 }, k);
     const float every = span <= 3 ? 1.0f : span <= 12 ? 3.0f : 6.0f; for (float d = every; d <= span + 0.1f; d += every) for (float v : { d, -d }) { const float y = yOf (v); if (y > 30 && y < at.floor) { g.setColour (white (0.020f)); g.fillRect (0.0f, y - 0.5f, at.w, 1.0f); } }
@@ -147,10 +186,11 @@ void View::paintDecor (G& g)
 void View::paintSpectrum (G& g)
 {
     const Colour base = water (focus == 0 && activeChannel() == 0 ? hex (0x2f6a70) : ink::channel (focus ? focus : activeChannel(), hex (0x2f6a70)).withMultipliedSaturation (0.75f).withMultipliedBrightness (0.55f)); const float strong = 0.35f + 1.3f * prefs.visibility, bite = 0.4f + 1.2f * prefs.contrast;
-    auto shapeOf = [&] (const Analyzer& a, bool closed) { juce::Path q; const auto& v = a.get(); const int n = Analyzer::kPoints; const float base2 = at.h + 6; auto y = [&] (int i) { return juce::jmin (base2, 62 + (-6.0f - v[(size_t) i]) / prefs.floor * (at.h - 62)); }; Pt last (0, y (0)); if (closed) { q.startNewSubPath (0, base2); q.lineTo (last); } else q.startNewSubPath (last);
-        for (int i = 1; i < n; ++i) { const Pt c ((float) i / (float) (n - 1) * at.w, y (i)); q.quadraticTo (last, (last + c) * 0.5f); last = c; } q.lineTo (last); if (closed) { q.lineTo (at.w, base2); q.closeSubPath(); } return q; };
+    // la courbe lissée (une B-spline sur les points mesurés), puis seulement les points qui comptent à l'œil
+    auto lineOf = [&] (const Analyzer& a) { const auto& v = a.get(); const float base2 = at.h + 6, k = (at.h - 62) / prefs.floor; auto y = [&] (int i) { return juce::jmin (base2, 62 - (6.0f + v[(size_t) juce::jlimit (0, Analyzer::kPoints - 1, i)]) * k); };
+        const int fine = juce::jlimit (1, 3, juce::roundToInt (at.w / 500)); std::vector<float> h; h.reserve ((size_t) (Analyzer::kPoints * fine + 1)); for (int i = 0; i < Analyzer::kPoints - 1; ++i) for (int j = 0; j < fine; ++j) { const float t = (float) j / (float) fine; const int m = t < 0.5f ? i : i + 1; const float u = t < 0.5f ? t : t - 1; const float a0 = y (m - 1), a1 = y (m), a2 = y (m + 1); h.push_back (0.5f * (a0 + a1) + (u + 0.5f) * (a1 - a0) + 0.5f * (u + 0.5f) * (u + 0.5f) * (a2 - 2 * a1 + a0)); } h.push_back (y (Analyzer::kPoints - 1)); return thin (h, mirrored ? 0.6f : 0.12f); };
     const Rect all (0, 40, at.w, at.h - 40); juce::Graphics::ScopedSaveState keep (g);
-    auto paintOne = [&] (const Analyzer& a, Colour c, float fillA, float lineA) { if (a.silent()) return; const auto q = shapeOf (a, true); g.setGradientFill (linear (all, 180, { { 0, c.withAlpha (juce::jmin (0.95f, fillA * 1.15f)) }, { 0.45f, c.withAlpha (fillA) }, { 1, c.withAlpha (fillA * 0.42f) } })); g.fillPath (q); g.setColour (c.brighter (0.5f).withAlpha (juce::jmin (1.0f, lineA))); g.strokePath (shapeOf (a, false), juce::PathStrokeType (1.0f)); };
+    auto paintOne = [&] (const Analyzer& a, Colour c, float fillA, float lineA) { if (a.silent()) return; const auto k = lineOf (a); juce::Path q, top; top.preallocateSpace (3 * (int) k.size() + 4); top.startNewSubPath (k[0]); for (size_t i = 1; i < k.size(); ++i) top.lineTo (k[i]); q = top; q.lineTo (at.w, at.h + 6); q.lineTo (0, at.h + 6); q.closeSubPath(); g.setGradientFill (linear (all, 180, { { 0, c.withAlpha (juce::jmin (0.95f, fillA * 1.15f)) }, { 0.45f, c.withAlpha (fillA) }, { 1, c.withAlpha (fillA * 0.42f) } })); g.fillPath (q); g.setColour (c.brighter (0.5f).withAlpha (juce::jmin (1.0f, lineA))); g.strokePath (top, juce::PathStrokeType (1.0f)); };
     const bool both = prefs.pre && prefs.post; if (prefs.pre) paintOne (pre, base, (both ? 0.09f : 0.17f) * strong, (both ? 0.08f : 0.17f) * strong * bite); if (prefs.post) paintOne (post, base, 0.15f * strong, 0.13f * strong * bite);
     const bool scOn = cur >= 0 && (s.bands[(size_t) cur].scExt || s.bands[(size_t) cur].trackExt); if (prefs.side == 2 || (prefs.side == 1 && scOn && p.sidechainLive.load())) paintOne (sideSpectrum, hex (0xb9793b), 0.12f * strong, 0.30f * strong * bite);
 }
@@ -160,7 +200,7 @@ void View::paintHeat (G& g)
     for (int b = 0; b < kBands; ++b)
     {
         const auto& v = s.bands[(size_t) b]; if (! v.active() || ! v.saturates()) continue; const float h = glide ("heat" + String (b), 100 * juce::jlimit (0.0f, 1.0f, p.engine().bandHeat (b)), 0.12f) / 100; const float x = xOf (nodeHz (b)), side = shapes::isShelf (v.type) ? (v.type == 1 ? -1.0f : 1.0f) : 0, w = juce::jlimit (50.0f, 330.0f, 170.0f / std::pow (juce::jmax (0.1f, v.q), 0.6f)); const auto c = colour (b);
-        const Pt m (x + side * w * 0.75f, at.h + 10); const float hgt = 40 + 270 * h; fill (g, { m.x - w, at.h - hgt, 2 * w, hgt }, 0, ellipse (m, w, hgt, { { 0, c.withAlpha (0.10f + 0.52f * h) }, { 0.45f, c.withAlpha (0.05f + 0.24f * h) }, { 1, c.withAlpha (0.0f) } }));
+        const Pt m (x + side * w * 0.75f, at.h + 10); const float hgt = 40 + 270 * h, hot2 = std::round (h * 32) / 32; juce::ignoreUnused (hot2); fill (g, { m.x - w, at.h - hgt, 2 * w, hgt }, 0, ellipse (m, w, hgt, { { 0, c.withAlpha (0.10f + 0.52f * h) }, { 0.45f, c.withAlpha (0.05f + 0.24f * h) }, { 1, c.withAlpha (0.0f) } }));
         fill (g, { m.x - w, at.h - 1.5f, 2 * w, 1.5f }, 0, linear ({ m.x - w, at.h - 2, 2 * w, 2 }, 90, { { 0, c.withAlpha (0.0f) }, { 0.5f, c.withAlpha (0.35f + 0.5f * h) }, { 1, c.withAlpha (0.0f) } }));
     }
 }
@@ -172,20 +212,21 @@ void View::paintBands (G& g)
     {
         const auto& v = s.bands[(size_t) b]; const auto key = String (b); const float pick = ease ("pick" + key, sel[(size_t) b] || b == cur), near = ease ("near" + key, b == lit), dim = 1 - 0.68f * ease ("dim" + key, dimmed (b)), alive = 0.30f + 0.70f * ease ("on" + key, v.on); const auto c = v.on ? colour (b) : colour (b).withMultipliedSaturation (0.35f);
         const float hz = nodeHz (b), force = dim * alive * (0.40f + 0.60f * pick + 0.25f * near * (1 - pick)); const auto& rest = trace (b, 0, hz, shapes::hasGain (v.type) ? v.gain : 0); const auto q = pathOf (rest, true);
-        auto wash = [&] (const juce::Path& path, float gainTop, float a) { const bool up = gainTop >= 0; const float top = up ? juce::jmin (at.zero - 12, yOf (gainTop)) : at.zero, bottom = up ? at.zero : juce::jmax (at.zero + 12, yOf (gainTop)); g.setGradientFill (juce::ColourGradient (c.withAlpha (up ? a : a * 0.10f), 0, top, c.withAlpha (up ? a * 0.10f : a), 0, bottom, false)); g.fillPath (path); };
+        auto wash = [&] (const juce::Path& path, float gainTop, float a) { const bool up = gainTop >= 0; const float top = up ? juce::jmin (at.zero - 12, yOf (gainTop)) : at.zero, bottom = up ? at.zero : juce::jmax (at.zero + 12, yOf (gainTop)); // le dégradé ne change jamais, seule sa place bouge : Windows le garde dans la carte graphique au lieu de le refaire à chaque image
+            const float strong = std::round (a * 64) / 64; juce::FillType paint (juce::ColourGradient (c.withAlpha (up ? strong : strong * 0.10f), 0, 0, c.withAlpha (up ? strong * 0.10f : strong), 0, 64, false)); paint.transform = juce::AffineTransform::scale (1, (bottom - top) / 64).translated (0, top); g.setFillType (paint); g.fillPath (path); };
         const bool passes = shapes::isCut (v.type) || (Shape) v.type == Shape::notch || (Shape) v.type == Shape::bandPass; if (passes) { g.setGradientFill (juce::ColourGradient (c.withAlpha (0.30f * force), 0, at.zero, c.withAlpha (0.12f * force), 0, at.h, false)); g.fillPath (q); }
         else if (v.dynamic())
         {
             // tout le RANGE en pointillé, ce que la bande fait en ce moment en plein
-            const float a = juce::jlimit (-36.0f, 36.0f, v.gain + v.range); const auto& full = trace (b, 2, hz, a); auto ring = pathOf (full, false); { const int n = (int) rest.size(); const float dx = at.w / (float) (n - 1); for (int i = n; --i >= 0;) ring.lineTo ((float) i * dx, juce::jlimit (-60.0f, at.h + 60, yOf (rest[(size_t) i]))); ring.closeSubPath(); }
+            const float a = juce::jlimit (-36.0f, 36.0f, v.gain + v.range); const auto& full = trace (b, 2, hz, a); const auto ring = between (pathOf (full, false), rest);
             wash (ring, a, 0.20f * force); wash (q, v.gain, 0.40f * force);
             if (v.isSpectral() && p.engine().hasSpectral())
             {
-                const auto& view = p.engine().spectralView (b); juce::Path ridge; const int n = (int) rest.size(); std::vector<float> now (rest); const int m = (int) view.db.size(); bool any = false; const float reach = std::abs (v.range) + 0.5f;
-                for (int i = 0; i < n; ++i) { const float f = 10.0f * std::pow (3000.0f, (float) i / (float) (n - 1)), u = std::log (f / 20.0f) / std::log (1000.0f) * (float) (m - 1); if (u < 0 || u > (float) (m - 1)) continue; const int j = juce::jmin (m - 2, (int) u); const float t = u - (float) j, d = juce::jlimit (-reach, reach, view.db[(size_t) j].load() + t * (view.db[(size_t) j + 1].load() - view.db[(size_t) j].load())); if (std::abs (d) > 0.02f) any = true; now[(size_t) i] += d; }
-                if (any && v.on) { ridge = pathOf (now, false); const float dx = at.w / (float) (n - 1); auto edge = ridge; for (int i = n; --i >= 0;) ridge.lineTo ((float) i * dx, juce::jlimit (-60.0f, at.h + 60, yOf (rest[(size_t) i]))); ridge.closeSubPath(); g.setColour (c.withAlpha (0.42f * juce::jmin (1.0f, force * 1.4f))); g.fillPath (ridge); g.setColour (c.brighter (0.25f).withAlpha (0.65f * juce::jmin (1.0f, force * 1.4f))); g.strokePath (edge, juce::PathStrokeType (1.0f)); }
+                const auto& view = p.engine().spectralView (b); const int n = (int) rest.size(); std::vector<float> now (rest); const int m = (int) view.db.size(); bool any = false; const float reach = std::abs (v.range) + 0.5f;
+                for (int i = 0; i < n; ++i) { const float u = ((float) i / (float) (n - 1) * 8.0063676f - 0.6931472f) / 6.9077553f * (float) (m - 1); if (u < 0 || u > (float) (m - 1)) continue; const int j = juce::jmin (m - 2, (int) u); const float t = u - (float) j, d = juce::jlimit (-reach, reach, view.db[(size_t) j].load() + t * (view.db[(size_t) j + 1].load() - view.db[(size_t) j].load())); if (std::abs (d) > 0.02f) any = true; now[(size_t) i] += d; }
+                if (any && v.on) { const auto edge = pathOf (now, false), ridge = between (edge, rest); g.setColour (c.withAlpha (0.42f * juce::jmin (1.0f, force * 1.4f))); g.fillPath (ridge); g.setColour (c.brighter (0.25f).withAlpha (0.65f * juce::jmin (1.0f, force * 1.4f))); g.strokePath (edge, juce::PathStrokeType (1.0f)); }
             }
-            else if (v.on) { const float now = p.engine().bandGain (b); const auto& moving = trace (b, 1, hz, now); auto body = pathOf (moving, false); g.setColour (c.withAlpha (0.55f * force)); g.strokePath (body, juce::PathStrokeType (1.0f)); const int n = (int) rest.size(); const float dx = at.w / (float) (n - 1); for (int i = n; --i >= 0;) body.lineTo ((float) i * dx, juce::jlimit (-60.0f, at.h + 60, yOf (rest[(size_t) i]))); body.closeSubPath(); wash (body, now, 0.55f * force); }
+            else if (v.on) { const float now = p.engine().bandGain (b); const auto& moving = trace (b, 1, hz, now); const auto line = pathOf (moving, false); g.setColour (c.withAlpha (0.55f * force)); g.strokePath (line, juce::PathStrokeType (1.0f)); wash (between (line, rest), now, 0.55f * force); }
             trait (g, b, full, c.withAlpha (juce::jmin (0.95f, 0.95f * force)), 1.1f, true);
         }
         else wash (q, v.gain, 0.52f * force);

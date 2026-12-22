@@ -15,7 +15,7 @@ OniriqueEQAudioProcessorEditor::OniriqueEQAudioProcessorEditor (OniriqueEQAudioP
     // la taille gardée se lit avant de poser les limites (elles redimensionnent déjà la fenêtre)
     const float k = view.prefs.scale; auto px = [k] (int v) { return juce::roundToInt ((float) v * k); }; const auto size = window::openingSize (p.apvts.state, kName, { px (1200), px (700) }, { px (kMinW), px (kMinH) }, { px (kMaxW), px (kMaxH) });
     setResizable (true, true); limits (k); setSize (size.x, size.y); ready = true; window::remember (p.apvts.state, getWidth(), getHeight());
-    clock = std::make_unique<juce::VBlankAttachment> (this, [this] (double t) { if (t - before < 1.0 / 70) return; before = t; step (t); });
+    clock = std::make_unique<juce::VBlankAttachment> (this, [this] (double t) { if (t - before < view.rhythm() - 0.001) return; before = t; step (t); });
 }
 OniriqueEQAudioProcessorEditor::~OniriqueEQAudioProcessorEditor() { clock.reset(); setLookAndFeel (nullptr); if (view.prefs.keep) window::rememberOnThisComputer (kName, getWidth(), getHeight()); }
 void OniriqueEQAudioProcessorEditor::limits (float k) { setResizeLimits (juce::roundToInt (kMinW * k), juce::roundToInt (kMinH * k), juce::roundToInt (kMaxW * k), juce::roundToInt (kMaxH * k)); }

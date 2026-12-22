@@ -17,7 +17,7 @@ include(FetchContent)
 FetchContent_Declare(
     JUCE
     GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-    GIT_TAG        8.0.6
+    GIT_TAG        9.0.7
     GIT_SHALLOW    ON)
 FetchContent_MakeAvailable(JUCE)
 
@@ -76,8 +76,7 @@ onirique_add_license(OniriqueEQ)
 target_compile_definitions(OniriqueEQ PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
-    JUCE_VST3_CAN_REPLACE_VST2=0
-    JUCE_DISPLAY_SPLASH_SCREEN=0)
+    JUCE_VST3_CAN_REPLACE_VST2=0)
 
 # Mac : sans cette option, Core Graphics fusionne toutes les petites zones animées (étoiles, logo, mètres,
 # analyseur) en une seule grande zone et redessine presque toute la fenêtre à chaque image. Avec elle, JUCE

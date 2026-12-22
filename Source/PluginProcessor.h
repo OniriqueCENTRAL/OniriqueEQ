@@ -50,8 +50,8 @@ public:
     {
         const juce::ScopedLock sl (trackLock);
         trackName = p.name.value_or (juce::String());
-        trackColour = p.colour.value_or (juce::Colour());
-        hasTrackColour = p.colour.has_value();
+        trackColour = juce::Colour (p.colourARGB.value_or (0u));
+        hasTrackColour = p.colourARGB.has_value();
     }
     juce::String getTrackName() const { const juce::ScopedLock sl (trackLock); return trackName; }
     bool getTrackColour (juce::Colour& c) const { const juce::ScopedLock sl (trackLock); c = trackColour; return hasTrackColour; }

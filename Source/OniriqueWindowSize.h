@@ -49,9 +49,9 @@ inline juce::Point<int> openingSize (const juce::ValueTree& state, const juce::S
     }
 
     // l'écran du DAW : celui où se trouve la souris, qui vient d'ouvrir le plugin
-    if (const auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForPoint (juce::Desktop::getMousePosition()))
+    if (const auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForPoint (juce::Desktop::getMousePosition().toFloat()))
     {
-        const auto area = d->userArea;   // sans la barre des tâches ni le Dock
+        const auto area = d->userBounds;   // sans la barre des tâches ni le Dock
         const float k = juce::jmin (1.0f, (chosen ? 0.94f : 0.62f) * (float) area.getWidth() / (float) size.x,
                                           (chosen ? 0.94f : 0.75f) * (float) area.getHeight() / (float) size.y);
         size = { juce::roundToInt ((float) size.x * k), juce::roundToInt ((float) size.y * k) };
