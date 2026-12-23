@@ -143,7 +143,7 @@ void View::glowLine (G& g, const juce::Path& q, Colour c, float w, float strengt
 /** Le temps entre deux images. Il s'adapte au PC et à l'écran : l'interface prend au plus un tiers du temps de la fenêtre (la
     moitié pendant un geste), pour que le DAW reste vif. Un PC rapide suit un écran à 100, 144 ou 200 Hz ; un PC lent descend
     en douceur, sans jamais passer sous 12 images par seconde. */
-double View::rhythm() const { if (asleep) return 1.0 / 30; return juce::jlimit (1.0 / 150, 1.0 / 12, cost * (drag != dNone || ! css::inMemory ? 2.0 : 2.5)); }
+double View::rhythm() const { if (asleep) return 1.0 / 30; return juce::jlimit (prefs.glass > 0.995f ? 1.0 / 150 : 1.0 / 74, 1.0 / 12, cost * (! css::inMemory ? 1.7 : drag != dNone ? 2.0 : 2.5)); }
 
 void View::paint (G& g)
 { 
