@@ -49,7 +49,7 @@ void View::measure()
 {
     at.w = (float) getWidth(); at.h = (float) getHeight(); const float k = ease ("piano", piano, 0.18f); at.floor = at.h - 27 - 13 * k; at.zero = 0.3955f * (at.h - 20 * k); at.step = (at.zero - 65.5f) / glide ("span", span, 0.20f);
 }
-void View::resized() { for (auto& d : decor) d = {}; for (auto& d : keys) d = {}; backs.clear(); for (auto& t : traces) for (auto& u : t) u.valid = false; measure(); }
+void View::resized() { decor = keys = {}; layers.clear(); panes.clear(); plain = false; heavy = 0; for (auto& t : traces) for (auto& u : t) u.valid = false; measure(); }
 
 void View::tick (double seconds)
 { 
@@ -110,7 +110,7 @@ std::vector<Pt> View::thin (const std::vector<float>& heights, float slack) cons
     }
     q.push_back ({ at.w, heights.back() }); return q;
 }
-std::vector<Pt> View::pointsOf (const std::vector<float>& db) const { std::vector<float> h (db.size()); for (size_t i = 0; i < h.size(); ++i) h[i] = juce::jlimit (-60.0f, at.h + 60, yOf (db[i])); return thin (h, mirrored ? 0.4f : 0.05f); }
+std::vector<Pt> View::pointsOf (const std::vector<float>& db) const { std::vector<float> h (db.size()); for (size_t i = 0; i < h.size(); ++i) h[i] = juce::jlimit (-60.0f, at.h + 60, yOf (db[i])); return thin (h, 0.05f); }
 juce::Path View::pathOf (const std::vector<float>& db, bool closed) const
 {
     const auto k = pointsOf (db); juce::Path q; q.preallocateSpace (3 * (int) k.size() + 12); if (closed) { q.startNewSubPath (0, at.zero); q.lineTo (k[0]); } else q.startNewSubPath (k[0]);
@@ -143,20 +143,21 @@ void View::glowLine (G& g, const juce::Path& q, Colour c, float w, float strengt
 /** Le temps entre deux images. Il s'adapte au PC et à l'écran : l'interface prend au plus un tiers du temps de la fenêtre (la
     moitié pendant un geste), pour que le DAW reste vif. Un PC rapide suit un écran à 100, 144 ou 200 Hz ; un PC lent descend
     en douceur, sans jamais passer sous 12 images par seconde. */
-double View::rhythm() const { if (asleep) return 1.0 / 30; return juce::jlimit (1.0 / 150, 1.0 / 12, cost * (drag != dNone ? 2.0 : 3.0)); }
+double View::rhythm() const { if (asleep) return 1.0 / 30; return juce::jlimit (1.0 / 150, 1.0 / 12, cost * (drag != dNone || ! css::inMemory ? 2.0 : 2.5)); }
 
 void View::paint (G& g)
 { 
-    const double began = juce::Time::getMillisecondCounterHiRes(); const juce::ScopeGuard timed { [&] { const double ms = juce::Time::getMillisecondCounterHiRes() - began + tickMs; cost += (juce::jmin (0.1, ms * 0.001) - cost) * 0.08; calm = juce::jlimit (1.0, 3.0, cost / 0.005); } };
+    const double began = juce::Time::getMillisecondCounterHiRes(); const juce::ScopeGuard timed { [&] { const double ms = juce::Time::getMillisecondCounterHiRes() - began + tickMs; cost += (juce::jmin (0.1, ms * 0.001) - cost) * 0.08; heavy = cost > kTooSlow ? heavy + cost * 3 : 0; if (heavy > 1.5) plain = true; } };
     // sans carte graphique, tout reste en mémoire ; avec elle, les images fixes y restent
-    const bool memory = dynamic_cast<juce::LowLevelGraphicsSoftwareRenderer*> (&g.getInternalContext()) != nullptr; if (memory != inMemory) { inMemory = memory; decor[0] = {}; keys[0] = {}; panes.clear(); } css::inMemory = memory; const juce::ScopeGuard back { [] { css::inMemory = false; } };
+    const bool memory = dynamic_cast<juce::LowLevelGraphicsSoftwareRenderer*> (&g.getInternalContext()) != nullptr; if (memory != inMemory) { inMemory = memory; decor = {}; keys = {}; panes.clear(); layers.clear(); } css::inMemory = memory; const juce::ScopeGuard back { [] { css::inMemory = false; } };
     ++frames;
     zones.clear(); measure(); tips = 0;
-    paneTurn = 0; paintGraph (g);
-    paintFocus (g); paintHeader (g); paintCard (g); paintPops (g); paintTip (g);
+    paneTurn = 0; glassAge = 0; paintStages (g); paintTip (g);
     if (drag == dLasso && moved) { g.setColour (accent().withAlpha (0.10f)); g.fillRect (lasso); g.setColour (accent().withAlpha (0.7f)); g.drawRect (lasso, 1.0f); }
 }
 
+/** Ce qui est posé sur le graphe. */
+void View::paintCards (G& g) { paintFocus (g); paintHeader (g); paintCard (g); }
 void View::paintGraph (G& g)
 {
     paintDecor (g); paintSpectrum (g); paintHeat (g); paintBands (g); paintSums (g); paintSideRange (g); paintNodes (g);
@@ -166,10 +167,10 @@ void View::paintGraph (G& g)
 /** Le fond et la grille, peints une fois par taille d'écran. */
 void View::paintDecor (G& g)
 {
-    const float k = scaleOf (g); const size_t which = mirrored ? 1 : 0;
-    const Colour tint = prefs.night ? accent() : Colour(); if (! decor[which].isValid() || std::abs (k - decorScale[which]) > 0.001f || decorTint[which] != tint)
+    const float k = scaleOf (g);
+    const Colour tint = prefs.night ? accent() : Colour(); if (! decor.isValid() || std::abs (k - decorScale) > 0.001f || decorTint != tint)
     {
-        decorScale[which] = k; decorTint[which] = tint; decor[which] = canvas (at.w, at.h, k, [&] (G& q)
+        decorScale = k; decorTint = tint; decor = canvas (at.w, at.h, k, [&] (G& q)
         {
             if (prefs.night)
             {
@@ -184,9 +185,9 @@ void View::paintDecor (G& g)
                 fill (q, { x - 0.5f, 34, 1, at.h - 60 }, 0, linear ({ x - 0.5f, 34, 1, at.h - 60 }, 180, { { 0, white (0) }, { 0.12f, white (a * 0.55f) }, { 0.35f, white (a) }, { 1, white (a * 0.45f) } }));
             }
         });
-        if (! mirrored && ! css::inMemory) decor[which] = juce::NativeImageType().convert (decor[which]);      // une fois pour toutes dans la carte graphique
+        if (! css::inMemory) decor = juce::NativeImageType().convert (decor);      // une fois pour toutes dans la carte graphique
     }
-    draw (g, decor[which], { 0, 0 }, k);
+    draw (g, decor, { 0, 0 }, k);
     const float every = span <= 3 ? 1.0f : span <= 12 ? 3.0f : 6.0f; for (float d = every; d <= span + 0.1f; d += every) for (float v : { d, -d }) { const float y = yOf (v); if (y > 30 && y < at.floor) { g.setColour (white (0.020f)); g.fillRect (0.0f, y - 0.5f, at.w, 1.0f); } }
     g.setColour (white (0.15f)); g.fillRect (0.0f, at.zero - 0.5f, at.w, 1.0f);
 }
@@ -196,7 +197,7 @@ void View::paintSpectrum (G& g)
     const Colour base = water (focus == 0 && activeChannel() == 0 ? hex (0x2f6a70) : ink::channel (focus ? focus : activeChannel(), hex (0x2f6a70)).withMultipliedSaturation (0.75f).withMultipliedBrightness (0.55f)); const float strong = 0.35f + 1.3f * prefs.visibility, bite = 0.4f + 1.2f * prefs.contrast;
     // la courbe lissée (une B-spline sur les points mesurés), puis seulement les points qui comptent à l'œil
     auto lineOf = [&] (const Analyzer& a) { const auto& v = a.get(); const float base2 = at.h + 6, k = (at.h - 62) / prefs.floor; auto y = [&] (int i) { return juce::jmin (base2, 62 - (6.0f + v[(size_t) juce::jlimit (0, Analyzer::kPoints - 1, i)]) * k); };
-        const int fine = juce::jlimit (1, 3, juce::roundToInt (at.w / 500)); std::vector<float> h; h.reserve ((size_t) (Analyzer::kPoints * fine + 1)); for (int i = 0; i < Analyzer::kPoints - 1; ++i) for (int j = 0; j < fine; ++j) { const float t = (float) j / (float) fine; const int m = t < 0.5f ? i : i + 1; const float u = t < 0.5f ? t : t - 1; const float a0 = y (m - 1), a1 = y (m), a2 = y (m + 1); h.push_back (0.5f * (a0 + a1) + (u + 0.5f) * (a1 - a0) + 0.5f * (u + 0.5f) * (u + 0.5f) * (a2 - 2 * a1 + a0)); } h.push_back (y (Analyzer::kPoints - 1)); return thin (h, mirrored ? 0.6f : 0.12f); };
+        const int fine = juce::jlimit (1, 3, juce::roundToInt (at.w / 500)); std::vector<float> h; h.reserve ((size_t) (Analyzer::kPoints * fine + 1)); for (int i = 0; i < Analyzer::kPoints - 1; ++i) for (int j = 0; j < fine; ++j) { const float t = (float) j / (float) fine; const int m = t < 0.5f ? i : i + 1; const float u = t < 0.5f ? t : t - 1; const float a0 = y (m - 1), a1 = y (m), a2 = y (m + 1); h.push_back (0.5f * (a0 + a1) + (u + 0.5f) * (a1 - a0) + 0.5f * (u + 0.5f) * (u + 0.5f) * (a2 - 2 * a1 + a0)); } h.push_back (y (Analyzer::kPoints - 1)); return thin (h, 0.12f); };
     const Rect all (0, 40, at.w, at.h - 40); juce::Graphics::ScopedSaveState keep (g);
     auto paintOne = [&] (const Analyzer& a, Colour c, float fillA, float lineA) { if (a.silent()) return; const auto k = lineOf (a); juce::Path q, top; top.preallocateSpace (3 * (int) k.size() + 4); top.startNewSubPath (k[0]); for (size_t i = 1; i < k.size(); ++i) top.lineTo (k[i]); q = top; q.lineTo (at.w, at.h + 6); q.lineTo (0, at.h + 6); q.closeSubPath(); g.setGradientFill (linear (all, 180, { { 0, c.withAlpha (juce::jmin (0.95f, fillA * 1.15f)) }, { 0.45f, c.withAlpha (fillA) }, { 1, c.withAlpha (fillA * 0.42f) } })); g.fillPath (q); g.setColour (c.brighter (0.5f).withAlpha (juce::jmin (1.0f, lineA))); g.strokePath (top, juce::PathStrokeType (1.0f)); };
     const bool both = prefs.pre && prefs.post; if (prefs.pre) paintOne (pre, base, (both ? 0.09f : 0.17f) * strong, (both ? 0.08f : 0.17f) * strong * bite); if (prefs.post) paintOne (post, base, 0.15f * strong, 0.13f * strong * bite);
@@ -313,17 +314,17 @@ void View::paintPiano (G& g)
         const float a = xAt (m - 0.5), b = xAt (m + 0.5); if (b < 0 || a > at.w) return; const Rect r (a + 0.5f, y, b - a - 1, dark (m) ? blackH : 38);
         fill (q, r, 1.4f, linear (r, 180, { { 0, white (high) }, { 1, white (low) } }));
     };
-    const float k = scaleOf (g); const size_t which = mirrored ? 1 : 0;
-    if (! keys[which].isValid() || std::abs (k - keysScale[which]) > 0.001f)
+    const float k = scaleOf (g);
+    if (! keys.isValid() || std::abs (k - keysScale) > 0.001f)
     {
-        keysScale[which] = k; keys[which] = canvas (at.w, 54, k, [&] (G& q)
+        keysScale = k; keys = canvas (at.w, 54, k, [&] (G& q)
         {
             q.setGradientFill (juce::ColourGradient (hex (ink::paper, 0), 0, 0, hex (ink::paper, 0.75f), 0, 54, false)); q.fillRect (0.0f, 0.0f, at.w, 54.0f);
             for (int m = 4; m < 136; ++m) { key (q, m, 14, dark (m) ? 0.05f : 0.0f, dark (m) ? 0.30f : 0.05f); if (! dark (m)) { q.setColour (white (0.22f)); q.fillRect (xAt (m + 0.5) - 0.5f, 40.0f, 0.8f, 12.0f); } }
         });
-        if (! mirrored && ! css::inMemory) keys[which] = juce::NativeImageType().convert (keys[which]);
+        if (! css::inMemory) keys = juce::NativeImageType().convert (keys);
     }
-    draw (g, keys[which], { 0, top - 14 }, k);
+    draw (g, keys, { 0, top - 14 }, k);
     if (hoverKey >= 4 && hoverKey < 136 && hoverKey != voice) key (g, hoverKey, top, dark (hoverKey) ? 0.6f : 0.5f, dark (hoverKey) ? 0.45f : 0.35f);
     if (voice >= 4 && voice < 136) key (g, voice, top, 0.95f, dark (voice) ? 0.75f : 0.7f);
     if (snap) { g.setColour (colour (cur).withAlpha (0.9f)); for (int m = 4; m < 136; ++m) if (allowed >> (m % 12) & 1) { const float a = xAt (m - 0.5), b = xAt (m + 0.5); if (b >= 0 && a <= at.w) g.fillRect (a + 1, top - 4.5f, juce::jmax (1.5f, b - a - 2), 2.2f); } }

@@ -41,10 +41,10 @@ bool View::row (G& g, const String& id, Rect r, const String& t, bool usable, st
 }
 
 //==============================================================================
-void View::paintPops (G& g, int upTo)
+void View::paintPops (G& g, int from, int upTo)
 {
     const auto now = pops; const auto c = cur >= 0 ? colour (cur) : accent(); const auto amb = hex (ink::amber);
-    for (size_t i = 0; i < now.size() && (int) i < upTo; ++i)
+    for (size_t i = (size_t) from; i < now.size() && (int) i < upTo; ++i)
     {
         const auto& q = now[i]; popAt = (int) i; const bool needs = q.kind == pShape || q.kind == pSlope || q.kind == pLayer || q.kind == pChannel || q.kind == pStyle || q.kind == pSidechain || q.kind == pPitch || q.kind == pBand || (q.kind >= pBandChannel && q.kind <= pColour); if (needs && cur < 0) continue;
         switch (q.kind)

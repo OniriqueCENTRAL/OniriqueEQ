@@ -1,123 +1,147 @@
 #include "View.h"
-#include "../Engine/Fft.h"
 
-/*  LE VERRE des petites fenêtres, comme celui d'un iPhone : on voit net au travers, juste assombri pour lire les textes. Près du
-    bord, l'épaisseur du verre agit comme une loupe : ce qui est derrière y revient à l'envers, resserré et plus lumineux, avec un
-    léger décalage des couleurs. Aucun trait autour : c'est cette image retournée qui dessine le bord.
+/*  LE VERRE des petites fenêtres, comme celui d'un iPhone : on voit bouger ce qui est derrière, adouci au centre pour que les textes
+    se lisent. Près du bord, l'épaisseur du verre agit comme une loupe : l'image y revient à l'envers, resserrée et plus lumineuse.
+    Aucun trait autour : c'est cette image retournée qui dessine le bord.
 
-    « Glass opacity » (réglages) va de ce verre, à 0 (le départ), à une vitre unie à 1 : même forme, même arête, plus rien ne passe au
-    travers. À 1, l'arrière n'est plus ni repeint ni flouté : la vitre ne coûte presque rien.
+    LE VERRE N'EST JAMAIS EN RETARD. La fenêtre se peint par étages, chacun une seule fois par image : le graphe, puis les fiches, puis
+    chaque menu ouvert. Une vitre lit l'étage du dessous, celui de l'image en cours : ce qu'on voit au travers et ce qu'on voit
+    autour sont le même dessin. Rien n'est gardé d'une image à l'autre, sauf le voile (l'ombre et la teinte), qui ne bouge pas.
+    Avec une carte graphique tout s'y passe ; sans elle, en mémoire. Un PC trop lent reçoit une vitre plus simple, jamais une vitre en retard.
 
-    Ce travail se fait au rythme du regard, pas de l'écran : l'arrière est repeint 30 fois par seconde au plus, pour toutes les
-    vitres ensemble, et une seule vitre est refaite par image. Une vitre qui bouge garde son reflet le temps d'une image ou deux. */
+    « Glass opacity » (réglages) va de ce verre, à 0 (le départ), à une vitre unie à 1 : même forme, plus rien ne passe au travers. */
 namespace onirique::view
 {
-static constexpr float kSmall = 1.0f;     // l'arrière à la taille de l'écran : le verre ne floute presque pas, un arrière en petit se verrait
-
-/** Le rythme du reflet. Un menu ouvert : c'est lui qu'on regarde, et il couvre une grande surface ; les reflets vont moins vite. */
-static double pace (int depth, bool quiet) { return depth > 0 ? 0.080 : quiet ? 0.030 : 0.100; }
-
-/** Repeint ce qui se trouve derrière `need`. depth 0 : le graphe ; 1 : avec l'en-tête et la fiche ; 2 et plus : avec les menus ouverts avant. */
-const juce::Image& View::behind (Rect need, int depth)
+/** Vrai quand les images vivent en mémoire : un PC sans carte graphique, et le Mac, où dessiner cent petits morceaux coûte plus que remplir les pixels. La vitre se calcule alors point par point, sans dépasser la taille normale : tout y est doux. */
+static bool byPixel() { return css::inMemory || (juce::SystemStats::getOperatingSystemType() & juce::SystemStats::Windows) == 0; }
+/** Une image de travail, repeinte à chaque image. JUCE recopie d'ordinaire chaque image de la carte graphique en mémoire dès qu'on a dessiné dedans, et attend la carte : inutile ici, et c'est ce qui coûterait le plus. */
+static juce::Image blank (int w, int h)
 {
-    if ((int) backs.size() <= depth) backs.resize ((size_t) depth + 1); auto& b = backs[(size_t) depth]; const int w = juce::jmax (1, (int) std::ceil (at.w * kSmall)), h = juce::jmax (1, (int) std::ceil (at.h * kSmall));
-    if (b.image.getWidth() != w || b.image.getHeight() != h) { b.image = juce::Image (juce::Image::RGB, w, h, true, juce::SoftwareImageType()); b.done = b.last = {}; }
-    need = need.getIntersection ({ 0, 0, at.w, at.h }); if (clock - b.made < pace (depth, pops.empty()) * calm && clock >= b.made && b.done.contains (need)) return b.image;
-    // on peint aussi ce que les autres vitres ont demandé la dernière fois : une seule fois pour toutes
-    if (clock != b.made) { b.last = b.asked; b.asked = {}; } b.asked = b.asked.isEmpty() ? need : b.asked.getUnion (need); const Rect wide = b.last.isEmpty() ? b.asked : b.asked.getUnion (b.last);
-    const auto area = (wide * kSmall).getSmallestIntegerContainer(); G g (b.image); g.reduceClipRegion (area); g.addTransform (juce::AffineTransform::scale (kSmall));
-    const float was = dt; const auto count = zones.size(); const int pop = popAt; mirrored = true; const bool memory = css::inMemory; css::inMemory = true; dt = 0;
-    paintGraph (g); if (depth > 0) { paintFocus (g); paintHeader (g); paintCard (g); } if (depth > 1) paintPops (g, depth - 1);
-    mirrored = false; css::inMemory = memory; dt = was; zones.resize (count); popAt = pop; b.done = wide; b.made = clock; return b.image;
+    if (css::inMemory) return { juce::Image::RGB, w, h, true, juce::SoftwareImageType() }; juce::Image im (juce::Image::RGB, w, h, true, juce::NativeImageType());
+    if (auto data = im.getPixelData()) if (auto* backup = data->getBackupExtensions()) backup->setBackupEnabled (false); return im;
+}
+static void fitTo (juce::Image& im, float w, float h) { const int a = juce::jmax (1, (int) std::ceil (w - 0.01f)), b = juce::jmax (1, (int) std::ceil (h - 0.01f)); if (im.getWidth() != a || im.getHeight() != b) im = blank (a, b); }
+
+/** Toute la fenêtre, étage par étage : 0 le graphe, 1 les fiches, puis un étage par menu ouvert. */
+void View::paintStages (G& g)
+{
+    const auto stage = [this] (G& q, int s) { if (s == 0) paintGraph (q); else if (s == 1) paintCards (q); else paintPops (q, s - 2, s - 1); };
+    const int top = 1 + (int) pops.size(); if (prefs.glass > 0.995f || plain) { for (int s = 0; s <= top; ++s) stage (g, s); return; }
+    const float k = layerScale = scaleOf (g); if ((int) layers.size() < top) layers.resize ((size_t) top); else if ((int) layers.size() > top + 1) layers.resize ((size_t) top + 1);
+    const auto under = [&] (G& q, int s) { q.setOpacity (1); q.setImageResamplingQuality (G::lowResamplingQuality); q.drawImageTransformed (layers[(size_t) s], juce::AffineTransform::scale (1 / k)); };
+    layerMade = clock;
+    for (int s = 0; s < top; ++s) { auto& im = layers[(size_t) s]; fitTo (im, at.w * k, at.h * k); G q (im); q.addTransform (juce::AffineTransform::scale (k)); if (s > 0) under (q, s - 1); stage (q, s); }
+    under (g, top - 1); stage (g, top);
 }
 
-/** Une moyenne glissante dans chaque sens, quatre nombres (un pixel) à la fois ; trois passages valent un flou gaussien. */
-static void soften (std::vector<float>& v, std::vector<float>& spare, int w, int h, int radius, int passes)
+/** Le voile d'une vitre : combien de lumière passe en chaque point, et la teinte ajoutée. Tout y est doux : la carte graphique l'agrandit deux fois ; il ne change qu'avec les réglages. */
+static juce::Image veilOf (Rect r, float round, float thick, Colour tint, float colour, float through, float gleam, float solid, float shade, bool night, int w, int h)
 {
-    if (radius < 1 || w < 2 || h < 2) return; std::vector<float> heads; spare.resize (v.size()); const auto k = Four::all (1.0f / (float) (2 * radius + 1)); const size_t row = (size_t) w * 4;
-    for (int q = 0; q < passes; ++q)
+    juce::Image out (juce::Image::ARGB, w, h, true, juce::SoftwareImageType()); const float hw = r.getWidth() / 2, hh = r.getHeight() / 2;
+    const float tone[3] { tint.getFloatRed(), tint.getFloatGreen(), tint.getFloatBlue() }, wall[3] { (night ? 25.0f : 17.0f) / 255, (night ? 17.0f : 19.0f) / 255, (night ? 20.0f : 27.0f) / 255 };
     {
+        const juce::Image::BitmapData d (out, juce::Image::BitmapData::writeOnly);
         for (int y = 0; y < h; ++y)
         {
-            const float* a = v.data() + (size_t) y * row; float* o = spare.data() + (size_t) y * row; auto px = [&] (int i) { return Four::load (a + 4 * juce::jlimit (0, w - 1, i)); };
-            auto sum = Four::all (0); for (int i = -radius; i <= radius; ++i) sum = sum + px (i); for (int i = 0; i < w; ++i) { (sum * k).store (o + 4 * i); sum = sum + (px (i + radius + 1) - px (i - radius)); }
+            const float v = ((float) y + 0.5f) / (float) h, py = v * r.getHeight() - hh, qy = std::abs (py) - (hh - round), my = juce::jmax (0.0f, qy), wash = 0.10f * colour * (1 - 0.6f * shade) * (1 - v), fall = 0.80f + 0.20f * v;      // le haut plus sombre, comme un verre éclairé par en dessous
+            for (int x = 0; x < w; ++x)
+            {
+                const float px = ((float) x + 0.5f) / (float) w * r.getWidth() - hw, qx = std::abs (px) - (hw - round), mx = juce::jmax (0.0f, qx), inside = round - std::sqrt (mx * mx + my * my) - juce::jmin (0.0f, juce::jmax (qx, qy)), t = juce::jlimit (0.0f, 1.0f, 1 - inside / thick);
+                const float pass = juce::jmin (1.0f, through * fall + gleam * juce::jmin (1.0f, t * 2)) * (1 - solid) * (1 - wash); const auto byte = [] (float f) { return (juce::uint8) juce::jlimit (0.0f, 255.0f, 255 * f + 0.5f); }; float c[3]; for (int q = 0; q < 3; ++q) c[q] = juce::jmin (1 - pass, wall[q] * (1 - 0.6f * shade) * solid * (1 - wash) + tone[q] * wash);
+                reinterpret_cast<juce::PixelARGB*> (d.getPixelPointer (x, y))->setARGB (byte (1 - pass), byte (c[0]), byte (c[1]), byte (c[2]));
+            }
         }
-        auto& total = heads; total.assign (row, 0.0f); auto line = [&] (int y) { return spare.data() + (size_t) juce::jlimit (0, h - 1, y) * row; };
-        for (int i = -radius; i <= radius; ++i) { const float* a = line (i); for (size_t x = 0; x < row; x += 4) (Four::load (&total[x]) + Four::load (a + x)).store (&total[x]); }
-        for (int y = 0; y < h; ++y)
+    }
+    return out;
+}
+
+/** Sans carte graphique : le même flou (deux passages de moyenne), directement dans les pixels. */
+static void blurInMemory (juce::Image& im, int reach)
+{
+    const juce::Image::BitmapData d (im, juce::Image::BitmapData::readWrite); const int span = 2 * reach + 1, many = (1 << 16) / span; std::vector<juce::uint8> line ((size_t) (3 * juce::jmax (d.width, d.height)));
+    const auto pass = [&] (juce::uint8* p, int n, int step)
+    {
+        for (int i = 0; i < n; ++i) for (int q = 0; q < 3; ++q) line[(size_t) (3 * i + q)] = p[i * step + q];
+        for (int q = 0; q < 3; ++q) { const auto at = [&] (int i) { return (int) line[(size_t) (3 * juce::jlimit (0, n - 1, i) + q)]; }; int sum = 0; for (int i = -reach; i <= reach; ++i) sum += at (i); for (int i = 0; i < n; ++i) { p[i * step + q] = (juce::uint8) ((sum * many + 32768) >> 16); sum += at (i + reach + 1) - at (i - reach); } }
+    };
+    for (int turn = 0; turn < 2; ++turn) { for (int y = 0; y < d.height; ++y) pass (d.getLinePointer (y), d.width, d.pixelStride); for (int x = 0; x < d.width; ++x) pass (d.getPixelPointer (x, 0), d.height, d.lineStride); }
+}
+
+/** Sans carte graphique : la même vitre, point par point. `clear` et `soft` dépassent de 30 autour, à la moitié et au quart de la taille. */
+static void composeInMemory (juce::Image& image, const juce::Image& clear, const juce::Image& soft, const juce::Image& veil, Rect r, float k, float kc, float ks, float thick, float pull, float round)
+{
+    const juce::Image::BitmapData out (image, juce::Image::BitmapData::writeOnly), c (clear, juce::Image::BitmapData::readOnly), s (soft, juce::Image::BitmapData::readOnly), v (veil, juce::Image::BitmapData::readOnly); const float hw = r.getWidth() / 2, hh = r.getHeight() / 2; const int far = 30;
+    const auto read = [] (const juce::Image::BitmapData& b, float x, float y, int* to) { const int fx = juce::jlimit (0, (b.width - 1) * 256 - 1, (int) (x * 256 - 128)), fy = juce::jlimit (0, (b.height - 1) * 256 - 1, (int) (y * 256 - 128)), ax = fx & 255, ay = fy & 255; const auto *p = b.getPixelPointer (fx >> 8, fy >> 8), *n = p + b.lineStride; const int ps = b.pixelStride; for (int q = 0; q < 3; ++q) to[q] = ((p[q] * (256 - ax) + p[q + ps] * ax) * (256 - ay) + (n[q] * (256 - ax) + n[q + ps] * ax) * ay) >> 16; };
+    std::vector<int> row ((size_t) (3 * s.width)); const float step = ks / k * 256; const int startX = (int) (((float) far * k + 0.5f) * step) - 128;
+    for (int y = 0; y < image.getHeight(); ++y)
+    {
+        const float py = ((float) y + 0.5f) / k - hh, qy = std::abs (py) - (hh - round), my = juce::jmax (0.0f, qy); auto* o = out.getLinePointer (y); const auto* w = v.getLinePointer (juce::jmin (y, v.height - 1));
+        { const int fy = juce::jlimit (0, (s.height - 1) * 256 - 1, (int) (((float) y + 0.5f + (float) far * k) * step) - 128), ay = fy & 255; const auto *p = s.getLinePointer (fy >> 8), *n = p + s.lineStride; for (int x = 0; x < s.width; ++x) for (int q = 0; q < 3; ++q) row[(size_t) (3 * x + q)] = p[x * s.pixelStride + q] * (256 - ay) + n[x * s.pixelStride + q] * ay; }
+        for (int x = 0; x < image.getWidth(); ++x, o += out.pixelStride)
         {
-            float* o = v.data() + (size_t) y * row; const float *in = line (y + radius + 1), *out = line (y - radius);
-            for (size_t x = 0; x < row; x += 4) { const auto t = Four::load (&total[x]); (t * k).store (o + x); (t + (Four::load (in + x) - Four::load (out + x))).store (&total[x]); }
+            int got[3]; { const int fx = juce::jlimit (0, (s.width - 1) * 256 - 1, startX + (int) ((float) x * step)), ax = fx & 255; const int* p = row.data() + 3 * (fx >> 8); for (int q = 0; q < 3; ++q) got[q] = (p[q] * (256 - ax) + p[q + 3] * ax) >> 16; }
+            const float px = ((float) x + 0.5f) / k - hw, qx = std::abs (px) - (hw - round);
+            if (qx > round - thick || qy > round - thick || (qx > 0 && qy > 0))
+            {
+                const float mx = juce::jmax (0.0f, qx), len = std::sqrt (mx * mx + my * my), t = juce::jlimit (0.0f, 1.0f, 1 - (round - len) / thick);
+                if (t > 0 && len > 0.001f) { const float shift = pull * t * t / len; int lens[3]; read (c, ((px - std::copysign (mx, px) * shift + hw + (float) far) * kc), ((py - std::copysign (my, py) * shift + hh + (float) far) * kc), lens); const int much = (int) (256 * juce::jmin (1.0f, t * 1.8f)); for (int q = 0; q < 3; ++q) got[q] += ((lens[q] - got[q]) * much) >> 8; }
+            }
+            const auto* a = reinterpret_cast<const juce::PixelARGB*> (w + juce::jmin (x, v.width - 1) * v.pixelStride); const int pass = 256 - a->getAlpha(); auto* rgb = reinterpret_cast<juce::PixelRGB*> (o);
+            for (int q = 0; q < 3; ++q) o[q] = (juce::uint8) ((got[q] * pass) >> 8); rgb->setARGB (255, (juce::uint8) juce::jmin (255, rgb->getRed() + a->getRed()), (juce::uint8) juce::jmin (255, rgb->getGreen() + a->getGreen()), (juce::uint8) juce::jmin (255, rgb->getBlue() + a->getBlue()));
         }
     }
 }
 
 void View::glass (G& g, Rect r, float radius, Colour tint, float colour, int depth, float dark)
 {
-    const auto night = hex (0x090a0f); const float shade = juce::jlimit (0.0f, 1.0f, prefs.shade);
-    if (mirrored) { fill (g, r, radius, linear (r, 180, { { 0, mix (night, tint, 0.30f * colour * (1 - 0.7f * shade)).withAlpha (0.88f) }, { 1, night.withAlpha (0.90f) } })); return; }
-    // les vitres se reconnaissent à leur ordre et à leur taille : celle qu'on déplace reste la même
-    const int order = paneTurn++; const double life = pace (depth, pops.empty()) * calm; Pane* pane = nullptr; for (auto& q : panes) if (q.depth == depth && q.order == order && std::abs (q.r.getWidth() - r.getWidth()) < 0.5f && std::abs (q.r.getHeight() - r.getHeight()) < 0.5f) pane = &q;
-    if (pane == nullptr) { panes.erase (std::remove_if (panes.begin(), panes.end(), [this] (const Pane& q) { return frames - q.seen > 8; }), panes.end()); panes.push_back ({}); pane = &panes.back(); pane->depth = depth; pane->order = order; }
-    double oldest = 0; for (auto& q : panes) if (&q != pane && frames - q.seen < 2) oldest = juce::jmax (oldest, clock - q.made);
-    const double age = clock - pane->made; const float solid = juce::jlimit (0.0f, 1.0f, prefs.glass); const bool full = solid > 0.995f, turn = ! full && (age < 0 || (age >= life && age >= oldest)) && lastPane != frames; pane->seen = frames; pane->r = r;
-    if (pane->image.isNull() || turn || pane->tint != tint || std::abs (pane->colour - colour) > 0.01f || pane->dark != dark || pane->solid != solid || pane->shade != shade)
+    const float shade = juce::jlimit (0.0f, 1.0f, prefs.shade), solid = juce::jlimit (0.0f, 1.0f, prefs.glass); const bool direct = byPixel(); const auto shape = rounded (r, radius);
+    if (solid > 0.995f || plain || (int) layers.size() <= depth || layers[(size_t) depth].isNull())      // unie, ou le verre simple des PC trop lents : un voile posé sur l'image en cours
     {
-        lastPane = frames; pane->made = clock; pane->tint = tint; pane->colour = colour; pane->dark = dark; pane->solid = solid; pane->shade = shade;
-        const float margin = 6; auto image = full ? juce::Image() : behind (r.expanded (margin), depth); const int W = full ? 1 << 20 : image.getWidth(), H = full ? 1 << 20 : image.getHeight();
-        const auto area = (r.expanded (margin) * kSmall).getSmallestIntegerContainer().getIntersection ({ 0, 0, W, H }); const int w = area.getWidth(), h = area.getHeight(); if (w < 4 || h < 4) return;
-        if (! full)
-        {
-            near.resize ((size_t) (w * h * 4)); const juce::Image::BitmapData d (image, area.getX(), area.getY(), w, h, juce::Image::BitmapData::readOnly);
-            for (int y = 0; y < h; ++y) { float* o = near.data() + y * w * 4; for (int x = 0; x < w; ++x, o += 4) { const auto& c = *reinterpret_cast<const juce::PixelRGB*> (d.getPixelPointer (x, y)); o[0] = (float) c.getRed(); o[1] = (float) c.getGreen(); o[2] = (float) c.getBlue(); o[3] = 0; } }
-            far = near; soften (far, blend, w, h, 1, 1);      // au centre, à peine adouci : les textes posés dessus restent lisibles
-        }
-        const float fine = depth > 0 ? 0.5f : 1.0f;      // un menu est grand et plus sombre : calculé à moitié, la différence ne se voit pas
-        const int ow = juce::jmax (1, (int) std::ceil (r.getWidth() * fine)), oh = juce::jmax (1, (int) std::ceil (r.getHeight() * fine)); juce::Image out (juce::Image::RGB, ow, oh, false, juce::SoftwareImageType());
-        {
-            const juce::Image::BitmapData d (out, 0, 0, ow, oh, juce::Image::BitmapData::writeOnly); const float hw = r.getWidth() / 2, hh = r.getHeight() / 2, kx = r.getWidth() / (float) ow, ky = r.getHeight() / (float) oh;
-            // l'épaisseur du bord, et de combien il va chercher l'image vers l'intérieur : plus loin que l'épaisseur, donc à l'envers
-            const float thick = juce::jmin (19.0f, hh * 0.42f), pull = juce::jmin (52.0f, hh * 1.05f), round = juce::jmin (juce::jmin (hw, hh), juce::jmax (radius, thick + 5));
-            const float tints[4] { tint.getFloatRed() * 255, tint.getFloatGreen() * 255, tint.getFloatBlue() * 255, 0 }, walls[4] { prefs.night ? 25.0f : 17.0f, prefs.night ? 17.0f : 19.0f, prefs.night ? 20.0f : 27.0f, 0 };
-            const auto tone = Four::load (tints), wall = Four::load (walls); const float through = juce::jmap (shade, 0.60f, 0.30f) * (1 - 0.45f * juce::jmax (0.0f, dark - 0.5f) * 2), gleam = juce::jmap (shade, 0.75f, 0.62f);
-            const auto take = [&] (const std::vector<float>& from, float X, float Y)
-            {
-                const float sx = juce::jlimit (0.0f, (float) w - 1.01f, X * kSmall - (float) area.getX() - 0.5f), sy = juce::jlimit (0.0f, (float) h - 1.01f, Y * kSmall - (float) area.getY() - 0.5f); const int ix = (int) sx, iy = (int) sy; const auto fx = Four::all (sx - (float) ix), fy = Four::all (sy - (float) iy);
-                const float *p = from.data() + (iy * w + ix) * 4, *q = p + w * 4; const auto u = Four::load (p), m = Four::load (q), up = u + fx * (Four::load (p + 4) - u), low = m + fx * (Four::load (q + 4) - m); return up + fy * (low - up);
-            };
-            for (int y = 0; y < oh; ++y)
-            {
-                const float v = ((float) y + 0.5f) / (float) oh, py = ((float) y + 0.5f) * ky - hh, qy = std::abs (py) - (hh - round), my = juce::jmax (0.0f, qy);
-                const float wash = 0.10f * colour * (1 - 0.6f * shade) * (1 - v), fall = 0.80f + 0.20f * v;       // un soupçon de la couleur de la bande ; le haut plus sombre, comme un verre éclairé par en dessous
-                for (int x = 0; x < ow; ++x)
-                {
-                    const float px = ((float) x + 0.5f) * kx - hw, qx = std::abs (px) - (hw - round), mx = juce::jmax (0.0f, qx), len = std::sqrt (mx * mx + my * my), inside = round - len - juce::jmin (0.0f, juce::jmax (qx, qy));
-                    const float X = r.getCentreX() + px, Y = r.getCentreY() + py, t = juce::jlimit (0.0f, 1.0f, 1 - inside / thick); auto c = wall; float light = through * fall;
-                    if (! full)
-                    {
-                        if (t <= 0) c = Four::load (far.data() + (size_t) (juce::jlimit (0, h - 1, (int) (Y * kSmall) - area.getY()) * w + juce::jlimit (0, w - 1, (int) (X * kSmall) - area.getX())) * 4);
-                        else
-                        {
-                            float nx = 0, ny = 0; if (len > 0.001f) { nx = mx / len; ny = my / len; } else if (qx > qy) nx = 1; else ny = 1; if (px < 0) nx = -nx; if (py < 0) ny = -ny;
-                            const float s = t * t, bend = pull * s;
-                            // l'image y est resserrée jusqu'à cinq fois : cinq lectures le long de la pente, sinon une ligne fine revient en pointillés ; le rouge un peu avant, le bleu un peu après
-                            const float step = juce::jmax (0.35f, 0.34f * std::abs (1 - 2 * pull * t / thick) * juce::jmax (kx, ky)); float k5[5][4]; for (int k = 0; k < 5; ++k) { const float e = bend + (float) (k - 2) * step; take (near, X - nx * e, Y - ny * e).store (k5[k]); }
-                            const float mean[4] { (k5[0][0] + 2 * k5[1][0] + 2 * k5[2][0] + k5[3][0]) / 6, (k5[0][1] + 2 * k5[1][1] + 3 * k5[2][1] + 2 * k5[3][1] + k5[4][1]) / 9, (k5[1][2] + 2 * k5[2][2] + 2 * k5[3][2] + k5[4][2]) / 6, 0 }; c = Four::load (mean);
-                            const float mixing = juce::jmin (1.0f, t * 4); if (mixing < 1) { const auto soft = take (far, X - nx * bend, Y - ny * bend); c = soft + Four::all (mixing) * (c - soft); }
-                            float m[4]; c.store (m); const float bright = juce::jlimit (0.0f, 1.0f, (juce::jmax (m[0], m[1], m[2]) - 70) / 110); light += gleam * bright * juce::jmin (1.0f, t * 2);
-                        }
-                    }
-                    auto o = c * Four::all (light); if (! full && solid > 0) o = o + Four::all (solid) * (wall * Four::all (1 - 0.6f * shade) - o); if (full) o = wall * Four::all (1 - 0.6f * shade);
-                    o = o + Four::all (wash) * (tone - o); float q[4]; o.store (q);
-                    auto byte = [] (float f) { return (juce::uint8) juce::jlimit (0.0f, 255.0f, f + 0.5f); }; reinterpret_cast<juce::PixelRGB*> (d.getPixelPointer (x, y))->setARGB (255, byte (q[0]), byte (q[1]), byte (q[2]));
-                }
-            }
-        }
-        pane->image = css::inMemory ? out : juce::NativeImageType().convert (out);
+        const auto wall = (prefs.night ? hex (0x191114) : hex (0x11131b)).withMultipliedBrightness (1 - 0.6f * shade); const float a = solid > 0.995f ? 1.0f : juce::jmap (solid, juce::jmap (shade, 0.86f, 0.90f), 1.0f);
+        g.setGradientFill (linear (r, 180, { { 0, mix (wall, tint, 0.10f * colour * (1 - 0.6f * shade)).withAlpha (a) }, { 1, wall.withAlpha (a) } })); g.fillPath (shape); return;
     }
-    const auto& out = pane->image; const int ow = out.getWidth(), oh = out.getHeight();
-    const auto shape2 = rounded (r, radius); g.setFillType (juce::FillType (out, juce::AffineTransform::scale (r.getWidth() / (float) ow, r.getHeight() / (float) oh).translated (r.getX(), r.getY()))); g.setImageResamplingQuality (G::highResamplingQuality); g.fillPath (shape2);
+    // les vitres se reconnaissent à leur ordre et à leur taille : celle qu'on déplace garde ses images
+    const int order = paneTurn++; Pane* pane = nullptr; for (auto& q : panes) if (q.depth == depth && q.order == order && std::abs (q.r.getWidth() - r.getWidth()) < 0.5f && std::abs (q.r.getHeight() - r.getHeight()) < 0.5f) pane = &q;
+    if (pane == nullptr) { panes.erase (std::remove_if (panes.begin(), panes.end(), [this] (const Pane& q) { return frames - q.seen > 8; }), panes.end()); panes.push_back ({}); pane = &panes.back(); pane->depth = depth; pane->order = order; } pane->seen = frames; pane->r = r;
 
+    // l'épaisseur du bord, et de combien il va chercher l'image vers l'intérieur : plus loin que l'épaisseur, donc à l'envers
+    const float k = layerScale, ki = direct ? juce::jmin (1.25f, k) : k, hh = r.getHeight() / 2, hw = r.getWidth() / 2, thick = std::floor (juce::jmin (19.0f, juce::jmin (hw, hh) * 0.42f)), pull = juce::jmin (52.0f, hh * 1.05f), round = juce::jmin (juce::jmin (hw, hh) * 0.66f, juce::jmax (radius, thick + 5));
+    if (pane->veil.isNull() || pane->tint != tint || std::abs (pane->colour - colour) > 0.01f || pane->dark != dark || pane->solid != solid || pane->shade != shade || pane->night != prefs.night)
+    {
+        pane->tint = tint; pane->colour = colour; pane->dark = dark; pane->solid = solid; pane->shade = shade; pane->night = prefs.night;
+        pane->veil = veilOf (r, round, thick, tint, colour, juce::jmap (shade, 0.60f, 0.30f) * (1 - 0.45f * juce::jmax (0.0f, dark - 0.5f) * 2), juce::jmap (shade, 0.20f, 0.11f), solid, shade, prefs.night, juce::jmax (2, direct ? (int) std::ceil (r.getWidth() * ki - 0.01f) : juce::roundToInt (r.getWidth() / 2)), juce::jmax (2, direct ? (int) std::ceil (r.getHeight() * ki - 0.01f) : juce::roundToInt (r.getHeight() / 2))); if (! direct) pane->veil = juce::NativeImageType().convert (pane->veil);
+    }
+
+    // l'étage du dessous, réduit deux fois : net pour la loupe du bord, puis flouté pour le centre (davantage sous un menu, qui passe sur des textes)
+    const Rect a = r.expanded (30); const float kc = k / 2, ks = k / 4, blur = depth > 0 ? 7.0f : 4.0f; fitTo (pane->clear, a.getWidth() * kc, a.getHeight() * kc); fitTo (pane->soft, a.getWidth() * ks, a.getHeight() * ks);
+    { G q (pane->clear); q.fillAll (Colours::black); q.setImageResamplingQuality (direct ? G::mediumResamplingQuality : G::highResamplingQuality); q.drawImageTransformed (layers[(size_t) depth], juce::AffineTransform::translation (-a.getX() * k, -a.getY() * k).scaled (0.5f)); }
+    { G q (pane->soft); q.fillAll (Colours::black); q.setImageResamplingQuality (G::mediumResamplingQuality); q.drawImageTransformed (pane->clear, juce::AffineTransform::scale (0.5f)); }
+    if (direct) blurInMemory (pane->soft, juce::jmax (1, juce::roundToInt (blur * ks))); else if (auto data = pane->soft.getPixelData()) data->applyGaussianBlurEffect (juce::jmax (1.0f, 3 * blur * ks));
+
+    fitTo (pane->image, r.getWidth() * ki, r.getHeight() * ki);
+    if (direct) composeInMemory (pane->image, pane->clear, pane->soft, pane->veil, r, ki, kc, ks, thick, pull, round);
+    else
+    {
+        G q (pane->image); q.addTransform (juce::AffineTransform::translation (-r.getX(), -r.getY()).scaled (k)); q.setImageResamplingQuality (G::mediumResamplingQuality); const auto place = juce::AffineTransform::translation (a.getX(), a.getY()), sharp = juce::AffineTransform::scale (1 / kc).followedBy (place), smooth = juce::AffineTransform::scale (1 / ks).followedBy (place);
+        const auto ink = [&] (const juce::Image& im, const juce::AffineTransform& where, float alpha) { juce::FillType f (im, where); f.setOpacity (alpha); q.setFillType (f); };
+        /*  La loupe, anneau par anneau, du dehors vers le dedans. À distance d du bord, elle lit l'image `shift` plus loin vers l'intérieur.
+            Le long d'un côté c'est un simple décalage ; dans un coin, un agrandissement autour du centre de l'arrondi : le calcul est exact. */
+        const Rect core = r.reduced (round); const Pt corners[4] { core.getTopLeft(), core.getTopRight(), core.getBottomLeft(), core.getBottomRight() };
+        for (int d = 0; d < (int) thick; ++d)
+        {
+            const float t = 1 - ((float) d + 0.5f) / thick, shift = pull * t * t, lens = juce::jmin (1.0f, t * 1.8f), R = round - (float) d, wide = d == 0 ? 0.0f : (float) d; float f = 1 - shift / R; if (std::abs (f) < 0.06f) f = f < 0 ? -0.06f : 0.06f;
+            for (int c = 0; c < 4; ++c)
+            {
+                const auto draw = [&] { if (d == 0) q.fillRect (box (corners[c].x, corners[c].y, 2 * R, 2 * R)); else q.fillEllipse (box (corners[c].x, corners[c].y, 2 * R, 2 * R)); };
+                if (lens < 1) { ink (pane->soft, smooth, 1); draw(); } ink (pane->clear, sharp.followedBy (juce::AffineTransform::scale (1 / f, 1 / f, corners[c].x, corners[c].y)), lens); draw();
+            }
+            const struct { Rect strip; float dx, dy; } sides[4] { { { core.getX(), r.getY() + wide, core.getWidth(), 1.6f }, 0, -1 }, { { core.getX(), r.getBottom() - wide - 1.6f, core.getWidth(), 1.6f }, 0, 1 }, { { r.getX() + wide, core.getY(), 1.6f, core.getHeight() }, -1, 0 }, { { r.getRight() - wide - 1.6f, core.getY(), 1.6f, core.getHeight() }, 1, 0 } };
+            for (const auto& s : sides) if (! s.strip.isEmpty()) { if (lens < 1) { ink (pane->soft, smooth, 1); q.fillRect (s.strip); } ink (pane->clear, sharp.translated (s.dx * shift, s.dy * shift), lens); q.fillRect (s.strip); }
+        }
+        ink (pane->soft, smooth, 1); q.fillRoundedRectangle (r.reduced (thick), round - thick);
+        q.setOpacity (1); q.drawImageTransformed (pane->veil, juce::AffineTransform::scale (r.getWidth() / (float) pane->veil.getWidth(), r.getHeight() / (float) pane->veil.getHeight()).translated (r.getX(), r.getY()));
+    }
+    glassAge = juce::jmax (glassAge, clock - layerMade); g.setFillType (juce::FillType (pane->image, juce::AffineTransform::scale (1 / ki).translated (r.getX(), r.getY()))); g.setImageResamplingQuality (G::mediumResamplingQuality); g.fillPath (shape);
 }
 
 //==============================================================================

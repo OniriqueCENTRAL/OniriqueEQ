@@ -31,7 +31,7 @@ public:
     String zoneUnder (Pt at2) const { const auto* z = find (at2); return z != nullptr ? z->id : String(); }
     ~View() override;
     void tick (double seconds);
-    void paint (G&) override; int frames = 0; double rhythm() const;      // frames : compté pour les essais de fluidité
+    void paint (G&) override; int frames = 0; double glassAge = 0; bool simple() const { return plain; } const auto& glassPanes() const { return panes; } double rhythm() const;      // pour les essais : le nombre d'images, et l'âge de ce que montre le verre
     void resized() override;
     void mouseDown (const Mouse&) override; void mouseDrag (const Mouse&) override; void mouseUp (const Mouse&) override; void mouseMove (const Mouse&) override; void mouseExit (const Mouse&) override;
     void mouseDoubleClick (const Mouse&) override; void mouseWheelMove (const Mouse&, const juce::MouseWheelDetails&) override;
@@ -99,7 +99,7 @@ private:
     void iconZone (G&, const String& id, Rect, const std::function<void (G&, Rect, Colour)>&, Colour, bool on, std::function<void()>, const String& hint);
 
     // ---- Menus.cpp
-    void paintPops (G&, int upTo = 99);
+    void paintStages (G&); void paintCards (G&); void paintPops (G&, int from, int upTo);
     Rect panel (G&, const String& id, Rect, Colour edge, float radius = 11);
     void list (G&, const String& id, Rect anchor, const juce::StringArray&, int now, Colour, std::function<void (int)>, float w = 0, size_t keep = 0, bool centred = true, const juce::StringArray& tags = {});
     Rect fit (Rect) const;
@@ -113,7 +113,7 @@ private:
 
     OniriqueEQAudioProcessor& p; std::shared_ptr<void> assets; std::shared_ptr<Cursors> arrows; EngineSettings s; Analyzer pre, post, sideSpectrum;
     int cur = -1, lit = -1, focus = 0, focusLayer = 0, handleLit = -1; std::vector<bool> sel; float span = 12; bool frozen = false, piano = false; Monitor monitor; std::vector<Open> pops; int popAt = 0;
-    std::array<std::array<Trace, 3>, kBands> traces; Colour decorTint[2]; juce::Image decor[2], keys[2]; float decorScale[2] {}, keysScale[2] {}; double clock = 0, movedAt = 0, restedAt = 0; int resting = -1; bool asleep = false, inMemory = false; float level = 0, peakHold[2] { -100, -100 }; bool clipped = false;
+    std::array<std::array<Trace, 3>, kBands> traces; Colour decorTint; juce::Image decor, keys; float decorScale = 0, keysScale = 0; double clock = 0, movedAt = 0, restedAt = 0; int resting = -1; bool asleep = false, inMemory = false; float level = 0, peakHold[2] { -100, -100 }; bool clipped = false;
     // un geste sur le graphe
     enum Drag { dNone, dNode, dRange, dLasso, dCreate, dHear, dLow, dHigh, dBoth, dScLow, dScHigh, dScBoth } drag = dNone; Pt from; std::vector<BandSettings> start; int grabbed = -1; float hearQ = 1; Rect lasso; bool moved = false, locked = false, axisX = false;
     std::vector<juce::RangedAudioParameter*> touched; std::unique_ptr<juce::TextEditor> editor; std::function<void (const String&)> editorDone;
@@ -123,8 +123,9 @@ private:
     void applyPreset (const String&);
 
     // ---- Glass.cpp : le verre des petites fenêtres, et l'activation
-    struct Back { juce::Image image; Rect done, asked, last; double made = -1; }; std::vector<Back> backs; struct Pane { Rect r; int depth = 0, order = 0, seen = 0; double made = -1; juce::Image image; Colour tint; float colour = 0, dark = 0, solid = 0, shade = 0; }; std::vector<Pane> panes; int lastPane = -1, paneTurn = 0; double calm = 1, cost = 0.005, tickMs = 0; std::vector<float> near, far, blend; bool mirrored = false;
-    const juce::Image& behind (Rect need, int depth);
+    struct Pane { Rect r; int depth = 0, order = 0, seen = 0; juce::Image image, veil, clear, soft; Colour tint; float colour = 0, dark = 0, solid = 0, shade = 0; bool night = false; }; std::vector<Pane> panes; int paneTurn = 0;
+    std::vector<juce::Image> layers; float layerScale = 1; double layerMade = 0, cost = 0.005, tickMs = 0;      // les étages de l'image en cours : le graphe, les fiches, puis chaque menu
+    static constexpr double kTooSlow = 0.024; bool plain = false; double heavy = 0;      // plain : ce PC peine, les vitres deviennent un simple voile (jusqu'à la prochaine ouverture)
     void glass (G&, Rect, float radius, Colour tint, float colour, int depth, float dark = 0.52f);
     int accentSeen = accentStamp.load(); license::Status licence; bool licenceSeen = false; void checkLicence(); void paintLicencePill (G&, float left, float right); void popLicence (G&);
 };

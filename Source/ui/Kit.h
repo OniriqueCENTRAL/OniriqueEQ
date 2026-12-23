@@ -20,7 +20,8 @@ namespace ink
 {
 inline const juce::uint32 paper = 0x0a0c11, amber = 0xe39a4e, teal = 0x5fb6c6, mid = 0xe9edf5, left = 0x4fc9a4, right = 0xf08a7c;
 inline Colour band (int i) { static const juce::uint32 c[8] { 0xe0524f, 0xe39a4e, 0xe0d050, 0x6fbf5a, 0x64bccd, 0x5f92ec, 0xa07ae6, 0xdb5fae }; return hex (c[((i % 8) + 8) % 8]); }
-inline Colour text (float a = 0.92f) { return hex (0xe8ecf4, a); }
+/** La couleur des textes. Les libellés discrets (0.4 et plus) sont relevés : ils se lisent même sur un verre tout transparent. En dessous, c'est ce qui est éteint. */
+inline Colour text (float a = 0.92f) { return hex (0xe8ecf4, a < 0.4f || a > 0.92f ? a : 0.58f + (a - 0.4f) * 0.654f); }
 inline Colour channel (int c, Colour accent) { switch (c) { case 1: return hex (left); case 2: return hex (right); case 3: return hex (mid); case 4: return hex (amber); default: return accent; } }
 }
 
