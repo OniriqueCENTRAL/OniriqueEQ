@@ -576,6 +576,7 @@ void View::showForTest (const String& what)
     {
         if (t.startsWith ("band")) { select (t.substring (4).getIntValue() - 1); } if (t == "none") select (-1); if (t == "piano") piano = true; if (t.startsWith ("span")) span = t.substring (4).getFloatValue(); if (t.startsWith ("focus")) focus = t.substring (5).getIntValue(); if (t.startsWith ("layer")) focusLayer = t.substring (5).getIntValue();
         if (t.startsWith ("pop")) { auto q = juce::StringArray::fromTokens (t.substring (3), ":", {}); close(); open ((Pop) q[0].getIntValue(), q.size() > 2 ? Rect (q[1].getFloatValue(), q[2].getFloatValue(), 60, 20) : Rect()); } if (t.startsWith ("add")) { auto q = juce::StringArray::fromTokens (t.substring (3), ":", {}); open ((Pop) q[0].getIntValue(), Rect (q[1].getFloatValue(), q[2].getFloatValue(), 60, 20)); }
+        if (t.startsWith ("family")) { browse = t.substring (6) == "all" ? String ("all") : "t" + t.substring (6); } if (t.startsWith ("roll")) browseScroll = t.substring (4).getFloatValue();
         if (t.startsWith ("mouse")) { auto q = juce::StringArray::fromTokens (t.substring (5), ":", {}); mouse = { q[0].getFloatValue(), q[1].getFloatValue() }; inside = true; hot = "graph"; lit = nodeAt (mouse); }
     }
     for (int i = 0; i < 3; ++i) tick (clock + 0.1); movedAt = clock;
